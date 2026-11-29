@@ -2,7 +2,12 @@
 
 All notable changes to TidyDrop are documented in this file.
 
-## [Unreleased]
+## [1.1.1] - 2026-11-29
+
+### Fixed
+- Updates no longer stop on busy shared networks (offices, universities): when GitHub's API limit of
+  60 lookups per hour is reached, TidyDrop reads the release page instead and verifies downloads with
+  the release's `SHA256SUMS.txt`, which every release now includes.
 
 ### Changed
 - **License: PolyForm Noncommercial 1.0.0** (was MIT). Free for personal and other noncommercial

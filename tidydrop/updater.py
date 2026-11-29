@@ -119,13 +119,72 @@ def friendly_error(exc: Exception) -> str:
     return text[:160]
 
 
+KNOWN_ASSETS = ("TidyDrop.Setup.exe", "TidyDrop.dmg", "TidyDrop-Intel.dmg")
+SUMS_FILE = "SHA256SUMS.txt"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # we only want to read where 'latest' points
+        return None
+
+
+def latest_tag_from_web(timeout: float = 15) -> str:
+    """The newest release tag, read from github.com/.../releases/latest (no API rate limit)."""
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl_context()))
+    request = urllib.request.Request(f"https://github.com/{REPO}/releases/latest", method="HEAD",
+                                     headers={"User-Agent": f"{APP_NAME}-updater"})
+    try:
+        opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        location = exc.headers.get("Location", "") if exc.code in (301, 302, 303, 307, 308) else ""
+        if "/releases/tag/" in location:
+            return location.rstrip("/").rsplit("/releases/tag/", 1)[1]
+        raise
+    raise UpdateError("Couldn't find the latest release on GitHub")
+
+
+def parse_sums(text: str) -> dict[str, str]:
+    """'<sha256>  <file>' lines -> {file: 'sha256:<hex>'}."""
+    sums = {}
+    for line in text.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 2 and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            sums[parts[1].lstrip("*")] = "sha256:" + parts[0].lower()
+    return sums
+
+
+def release_from_web(timeout: float = 15) -> dict:
+    """Same shape as the API answer, built without the API (used when its rate limit is reached)."""
+    tag = latest_tag_from_web(timeout)
+    base = f"{DOWNLOAD_PREFIX}{tag}/"
+    sums: dict[str, str] = {}
+    try:
+        request = urllib.request.Request(base + SUMS_FILE, headers={"User-Agent": f"{APP_NAME}-updater"})
+        with _urlopen(request, timeout) as response:
+            sums = parse_sums(response.read(65536).decode("utf-8", "ignore"))
+    except Exception as exc:
+        log.info("No %s for %s (%s)", SUMS_FILE, tag, exc)
+    return {
+        "tag_name": tag, "draft": False, "prerelease": False, "html_url": f"{RELEASES_PAGE}/tag/{tag}",
+        "assets": [{"name": name, "browser_download_url": base + name, "size": 0, "digest": sums.get(name)}
+                   for name in KNOWN_ASSETS],
+    }
+
+
 def fetch_latest(timeout: float = 15) -> dict:
     request = urllib.request.Request(LATEST_API, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": f"{APP_NAME}-updater",
     })
-    with _urlopen(request, timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with _urlopen(request, timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (403, 429):
+            raise
+        # GitHub allows 60 anonymous API calls per hour per network; busy shared networks use them up.
+        log.info("GitHub API limit reached - reading the release page instead")
+        return release_from_web(timeout)
 
 
 def check(current: str = __version__, fetch: Callable[[], dict] = fetch_latest,

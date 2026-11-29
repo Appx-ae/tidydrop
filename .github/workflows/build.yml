@@ -85,6 +85,14 @@ jobs:
           pattern: TidyDrop-*      # installers only (not the screenshot artifacts)
           merge-multiple: true
 
+      - name: Fingerprints file (lets updates be verified even without GitHub's API)
+        run: |
+          cd artifacts
+          # GitHub turns spaces in file names into dots, so list them the way they'll be published.
+          for f in *; do printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "${f// /.}"; done > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*

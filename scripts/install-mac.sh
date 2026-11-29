@@ -34,6 +34,10 @@ if [ -n "$TAG" ]; then
 else
   TAG="latest"
   URL="https://github.com/$REPO/releases/latest/download/$ASSET"
+  # No API: take the fingerprint from the release's SHA256SUMS.txt instead.
+  SUM="$(curl -fsSL "https://github.com/$REPO/releases/latest/download/SHA256SUMS.txt" 2>/dev/null \
+         | awk -v f="$ASSET" '$2 == f || $2 == "*"f {print $1}' | head -1 || true)"
+  if [ -n "$SUM" ]; then DIGEST="sha256:$SUM"; fi
 fi
 echo "Downloading $ASSET ($TAG)..."
 curl -fL --progress-bar -o "$WORK/$ASSET" "$URL"
@@ -44,7 +48,7 @@ if [ -n "$DIGEST" ]; then
   if [ "$WANT" != "$HAVE" ]; then echo "Download failed its SHA-256 check - not installing."; exit 1; fi
   echo "SHA-256 verified."
 else
-  echo "(GitHub's release details weren't available right now, so the SHA-256 check was skipped; the file came over HTTPS from GitHub.)"
+  echo "(No fingerprint was available for this release, so the SHA-256 check was skipped; the file came over HTTPS from GitHub.)"
 fi
 
 mkdir -p "$MNT"

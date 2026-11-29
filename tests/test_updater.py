@@ -112,3 +112,32 @@ def test_friendly_errors():
     cert = urllib.error.URLError(ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"))
     assert updater.friendly_error(cert) == "Couldn't make a secure connection to GitHub."
     assert "internet" in updater.friendly_error(urllib.error.URLError("timed out"))
+
+
+def test_parse_sums():
+    text = ("a" * 64 + "  TidyDrop.dmg\n" + "B" * 64 + " *TidyDrop.Setup.exe\nnot a line\n")
+    sums = updater.parse_sums(text)
+    assert sums == {"TidyDrop.dmg": "sha256:" + "a" * 64, "TidyDrop.Setup.exe": "sha256:" + "b" * 64}
+
+
+def test_api_rate_limit_falls_back_to_release_page(monkeypatch):
+    import urllib.error
+
+    def limited(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 403, "rate limit exceeded", {}, None)
+
+    monkeypatch.setattr(updater, "_urlopen", limited)
+    monkeypatch.setattr(updater, "release_from_web", lambda timeout=15: release(tag="v7.0.0"))
+    found = updater.check("1.0.0", fetch=updater.fetch_latest, system="darwin", machine="arm64")
+    assert found.version == "7.0.0" and found.url.endswith("/v7.0.0/TidyDrop.dmg")
+
+
+def test_other_api_errors_are_not_hidden(monkeypatch):
+    import urllib.error
+
+    def broken(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 500, "server error", {}, None)
+
+    monkeypatch.setattr(updater, "_urlopen", broken)
+    with pytest.raises(urllib.error.HTTPError):
+        updater.fetch_latest()
