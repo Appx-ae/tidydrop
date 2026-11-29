@@ -144,15 +144,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.check_updates:
-        from . import updater
+        from . import signing, updater
 
         try:
+            signing.self_test()  # signature checking really works in this build
             update = updater.check()
         except Exception as exc:
             log.error("Update check failed: %s", exc)
             _say(f"ERROR: {exc}")
             return 2
-        _say(f"OK: GitHub reachable. This is v{__version__}; "
+        _say(f"OK: GitHub reachable, signature checks work. This is v{__version__}; "
              + (f"v{update.version} is available." if update else "it is the latest."))
         return 0
 

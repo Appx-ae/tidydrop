@@ -2,6 +2,15 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [Unreleased]
+
+### Security
+- **Signed updates.** Every release's `SHA256SUMS.txt` is now signed (Ed25519) with the publisher's
+  private key, and TidyDrop only installs an update whose signature matches the public key built into
+  the app and whose file matches the signed fingerprint. Unsigned or tampered releases are refused,
+  even if someone got into the GitHub account. Users need no key. The release job refuses to publish
+  without the signing key.
+
 ## [1.1.2] - 2026-11-29
 
 ### Changed

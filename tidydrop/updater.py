@@ -11,8 +11,10 @@ The installed app checks https://github.com/walidriachy/tidydrop/releases
   macOS    downloads TidyDrop.dmg (Apple Silicon) or TidyDrop-Intel.dmg,
            and a small helper swaps the app in /Applications, then reopens it.
 
-Downloads come only from this repository's release URLs and are checked
-against the SHA-256 digest GitHub publishes for each release file.
+Downloads come only from this repository's release URLs. Before anything is
+installed, the release's SHA256SUMS.txt must carry a valid signature from the
+publisher's private key (see signing.py), and the download must match the
+SHA-256 listed in that signed file. A release without that signature is refused.
 """
 from __future__ import annotations
 
@@ -61,6 +63,7 @@ class Update:
     size: int
     digest: str | None
     page: str
+    tag: str = ""
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -207,7 +210,46 @@ def check(current: str = __version__, fetch: Callable[[], dict] = fetch_latest,
     if not url.startswith(DOWNLOAD_PREFIX):
         raise UpdateError(f"Unexpected download address: {url}")
     return Update(tag.lstrip("vV"), url, int(asset.get("size") or 0), asset.get("digest"),
-                  str(data.get("html_url") or RELEASES_PAGE))
+                  str(data.get("html_url") or RELEASES_PAGE), tag)
+
+
+def signed_sums(tag: str, opener: Callable = _urlopen) -> dict[str, str]:
+    """The release's SHA256SUMS.txt, only if its signature checks out against the built-in key."""
+    from .signing import PUBLIC_KEY, SignatureError, verify
+
+    if not tag or "__PUBLIC_KEY__" in PUBLIC_KEY:
+        raise UpdateError("This build has no release key, so it can't verify updates")
+    base = f"{DOWNLOAD_PREFIX}{tag}/"
+
+    def fetch(name: str) -> bytes:
+        request = urllib.request.Request(base + name, headers={"User-Agent": f"{APP_NAME}-updater"})
+        try:
+            with opener(request, timeout=30) as response:
+                return response.read(256 * 1024)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise UpdateError(f"Release {tag} is not signed ({name} missing) - not installing it") from exc
+            raise
+
+    sums = fetch(SUMS_FILE)
+    signature = fetch(SUMS_FILE + ".sig").decode("ascii", "ignore").strip()
+    try:
+        verify(sums, signature, PUBLIC_KEY)
+    except SignatureError as exc:
+        raise UpdateError(f"Release {tag} is not signed with TidyDrop's key - not installing it") from exc
+    return parse_sums(sums.decode("utf-8", "ignore"))
+
+
+def verify_update(update: Update, opener: Callable = _urlopen) -> Update:
+    """Pin the download to the SHA-256 from the *signed* fingerprints file."""
+    name = update.url.rsplit("/", 1)[-1]
+    signed = signed_sums(update.tag or f"v{update.version}", opener).get(name)
+    if not signed:
+        raise UpdateError(f"{name} is not listed in the signed fingerprints - not installing it")
+    if update.digest and update.digest.lower() != signed.lower():
+        raise UpdateError(f"{name} does not match its signed fingerprint - not installing it")
+    update.digest = signed
+    return update
 
 
 def download(update: Update, folder: Path, opener: Callable = _urlopen) -> Path:
@@ -222,10 +264,12 @@ def download(update: Update, folder: Path, opener: Callable = _urlopen) -> Path:
     size = target.stat().st_size
     if update.size and size != update.size:
         raise UpdateError(f"Download incomplete ({size} of {update.size} bytes)")
-    if update.digest and update.digest.lower().startswith("sha256:"):
-        if digest.hexdigest() != update.digest.split(":", 1)[1].lower():
-            target.unlink(missing_ok=True)
-            raise UpdateError("Downloaded file failed its SHA-256 check - not installing it")
+    if not (update.digest and update.digest.lower().startswith("sha256:")):
+        target.unlink(missing_ok=True)
+        raise UpdateError("No verified fingerprint for this download - not installing it")
+    if digest.hexdigest() != update.digest.split(":", 1)[1].lower():
+        target.unlink(missing_ok=True)
+        raise UpdateError("Downloaded file failed its SHA-256 check - not installing it")
     return target
 
 
@@ -259,6 +303,7 @@ def apply(update: Update, config_folder: Path) -> None:
     """Download, verify and start installing. The running app is closed by the installer/helper."""
     if not FROZEN:
         raise UpdateError("Automatic updates work in the installed app (not when running from source)")
+    verify_update(update)  # refuses anything not signed with the publisher's key
     work = Path(tempfile.mkdtemp(prefix="tidydrop-update-"))
     package = download(update, work)
     (config_folder / MARKER).write_text(json.dumps({"from": __version__, "to": update.version}), encoding="utf-8")

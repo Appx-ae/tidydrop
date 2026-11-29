@@ -143,3 +143,84 @@ def test_other_api_errors_are_not_hidden(monkeypatch):
     monkeypatch.setattr(updater, "_urlopen", broken)
     with pytest.raises(urllib.error.HTTPError):
         updater.fetch_latest()
+
+
+# ----------------------------------------------------------------- signed releases
+import urllib.error  # noqa: E402
+
+from tidydrop import signing  # noqa: E402
+
+BASE = "https://github.com/walidriachy/tidydrop/releases/download/v9.9.9/"
+
+
+def signed_release(monkeypatch, sums_text=None, signature=None, missing=()):
+    """Serve a fake signed release; returns (private_key, files served)."""
+    private, public = signing.new_keypair()
+    monkeypatch.setattr(signing, "PUBLIC_KEY", public)
+    sums = (sums_text or hashlib.sha256(b"hello").hexdigest() + "  TidyDrop.Setup.exe\n").encode()
+    files = {"SHA256SUMS.txt": sums, "SHA256SUMS.txt.sig": (signature or signing.sign(sums, private)).encode()}
+
+    def opener(request, timeout):
+        name = request.full_url.rsplit("/", 1)[-1]
+        if name in missing or name not in files:
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+        return FakeResponse(files[name])
+
+    return private, opener
+
+
+def an_update():
+    return updater.check("1.0.0", fetch=lambda: release(), system="win32")
+
+
+def test_signed_release_is_accepted(monkeypatch):
+    _, opener = signed_release(monkeypatch)
+    update = updater.verify_update(an_update(), opener)
+    assert update.digest == "sha256:" + hashlib.sha256(b"hello").hexdigest()
+
+
+def test_release_without_signature_is_refused(monkeypatch):
+    _, opener = signed_release(monkeypatch, missing=("SHA256SUMS.txt.sig",))
+    with pytest.raises(updater.UpdateError, match="not signed"):
+        updater.verify_update(an_update(), opener)
+
+
+def test_release_signed_with_another_key_is_refused(monkeypatch):
+    other_private, _ = signing.new_keypair()
+    sums = hashlib.sha256(b"hello").hexdigest() + "  TidyDrop.Setup.exe\n"
+    _, opener = signed_release(monkeypatch, sums_text=sums, signature=signing.sign(sums.encode(), other_private))
+    with pytest.raises(updater.UpdateError, match="not signed with TidyDrop's key"):
+        updater.verify_update(an_update(), opener)
+
+
+def test_tampered_fingerprints_are_refused(monkeypatch):
+    # Same (correct) key signed the real list, but someone swapped in a different fingerprint.
+    private, public = signing.new_keypair()
+    monkeypatch.setattr(signing, "PUBLIC_KEY", public)
+    real = (hashlib.sha256(b"hello").hexdigest() + "  TidyDrop.Setup.exe\n").encode()
+    fake = (hashlib.sha256(b"evil").hexdigest() + "  TidyDrop.Setup.exe\n").encode()
+    files = {"SHA256SUMS.txt": fake, "SHA256SUMS.txt.sig": signing.sign(real, private).encode()}
+    opener = lambda request, timeout: FakeResponse(files[request.full_url.rsplit("/", 1)[-1]])  # noqa: E731
+    with pytest.raises(updater.UpdateError, match="not signed with TidyDrop's key"):
+        updater.verify_update(an_update(), opener)
+
+
+def test_file_not_matching_signed_fingerprint_is_refused(monkeypatch):
+    _, opener = signed_release(monkeypatch, sums_text="ab" * 32 + "  TidyDrop.Setup.exe\n")
+    with pytest.raises(updater.UpdateError, match="signed fingerprint"):
+        updater.verify_update(an_update(), opener)
+
+
+def test_download_requires_a_verified_fingerprint(tmp_path):
+    update = an_update()
+    update.digest = None
+    with pytest.raises(updater.UpdateError, match="No verified fingerprint"):
+        updater.download(update, tmp_path, opener=lambda req, timeout: FakeResponse(b"hello"))
+
+
+def test_sign_and_verify_roundtrip():
+    private, public = signing.new_keypair()
+    sig = signing.sign(b"data", private)
+    signing.verify(b"data", sig, public)
+    with pytest.raises(signing.SignatureError):
+        signing.verify(b"other", sig, public)
