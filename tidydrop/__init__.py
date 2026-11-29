@@ -2,7 +2,7 @@
 # Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """TidyDrop - keeps your Downloads folder tidy automatically."""
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 APP_NAME = "TidyDrop"
 
 # Licensing and provenance. These are used by the app itself (About screen,

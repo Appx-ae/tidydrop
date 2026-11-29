@@ -2,7 +2,7 @@
 
 All notable changes to TidyDrop are documented in this file.
 
-## [Unreleased]
+## [1.1.2] - 2026-11-29
 
 ### Changed
 - License details tightened: `LICENSE` is the official PolyForm Noncommercial 1.0.0 text with the
