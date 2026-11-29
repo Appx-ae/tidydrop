@@ -2,7 +2,7 @@
 
 All notable changes to TidyDrop are documented in this file.
 
-## [Unreleased]
+## [1.1.3] - 2026-11-29
 
 ### Security
 - **Signed updates.** Every release's `SHA256SUMS.txt` is now signed (Ed25519) with the publisher's
