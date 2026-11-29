@@ -2,7 +2,7 @@
 and @2x). It shows where to drag TidyDrop and the one-time "Open Anyway" steps
 macOS needs for apps that aren't notarized by Apple.
 
-Window is 660 x 440 points. Icons sit at (165, 175) and (495, 175).
+Window is 660 x 440 points. Icons sit at (165, 160) and (495, 160).
 """
 import sys
 from pathlib import Path
@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 W, H = 660, 440
-APP_X, APPS_X, ICON_Y = 165, 495, 175
+APP_X, APPS_X, ICON_Y = 165, 495, 160
 
 FONT_CANDIDATES = {
     "regular": ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc",
@@ -63,8 +63,14 @@ def draw(scale: int) -> Image.Image:
     d.line([(x0, y), (x1, y)], fill=teal, width=3 * s)
     d.polygon([(x1 + 4 * s, y), (x1 - 12 * s, y - 9 * s), (x1 - 12 * s, y + 9 * s)], fill=teal)
 
+    # light 'name tags' under the icons: Finder draws the names in dark text
+    for cx, label_w in ((APP_X, 92), (APPS_X, 112)):
+        ly = (ICON_Y + 83) * s
+        d.rounded_rectangle([(cx - label_w / 2) * s, ly - 11 * s, (cx + label_w / 2) * s, ly + 11 * s],
+                            radius=11 * s, fill=(226, 232, 244))
+
     # first-launch card
-    top, left, right, bottom = 268 * s, 28 * s, (W - 28) * s, (H - 22) * s
+    top, left, right, bottom = 284 * s, 28 * s, (W - 28) * s, (H - 16) * s
     d.rounded_rectangle([left, top, right, bottom], radius=14 * s, fill=(13, 19, 35), outline=(40, 50, 72), width=s)
     d.line([(left + 40 * s, top), (right - 40 * s, top)], fill=teal, width=max(1, int(1.5 * s)))
     d.text((left + 20 * s, top + 22 * s), "FIRST LAUNCH ONLY", font=font("mono", 11 * s), fill=teal, anchor="lm")
@@ -79,7 +85,7 @@ def draw(scale: int) -> Image.Image:
     col = (right - left - 40 * s) / 3
     for i, (num, head, sub) in enumerate(steps):
         cx = left + 20 * s + col * i
-        cy = top + 78 * s
+        cy = top + 66 * s
         d.ellipse([cx, cy - 15 * s, cx + 30 * s, cy + 15 * s], outline=teal, width=max(1, int(1.5 * s)))
         d.text((cx + 15 * s, cy), num, font=font("bold", 14 * s, 700), fill=teal, anchor="mm")
         d.text((cx + 42 * s, cy - 8 * s), head, font=font("bold", 14 * s, 650), fill=text, anchor="lm")
@@ -87,7 +93,7 @@ def draw(scale: int) -> Image.Image:
         if i < 2:
             ax = cx + col - 14 * s
             d.text((ax, cy), "\u203a", font=font("regular", 22 * s), fill=dim, anchor="mm")
-    d.text((W * s / 2, bottom - 18 * s),
+    d.text((W * s / 2, bottom - 16 * s),
            "Privacy & Security is in System Settings. After that TidyDrop opens normally and updates itself.",
            font=font("regular", 11 * s), fill=dim, anchor="mm")
     return img

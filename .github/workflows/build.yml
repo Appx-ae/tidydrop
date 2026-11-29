@@ -38,6 +38,24 @@ jobs:
           brew install create-dmg || echo "create-dmg unavailable - a plain disk image will be made"
           bash scripts/build_mac.sh
 
+      - name: Screenshot the Mac disk image window
+        if: runner.os == 'macOS'
+        run: |
+          DMG=$(ls dist/*.dmg | head -1)
+          hdiutil attach "$DMG" -mountpoint /Volumes/TidyDropView
+          open /Volumes/TidyDropView
+          sleep 6
+          screencapture -x dist/dmg-window.png || true
+          osascript -e 'tell application "Finder" to close every window' || true
+          hdiutil detach /Volumes/TidyDropView -force || true
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: dmg-window-${{ matrix.os }}
+          path: dist/dmg-window.png
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@v4
         with:
           name: TidyDrop-${{ matrix.os }}

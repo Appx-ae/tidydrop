@@ -53,9 +53,9 @@ if command -v create-dmg >/dev/null 2>&1; then
   for attempt in 1 2 3; do   # Finder scripting is occasionally flaky on build machines
     if create-dmg --volname "TidyDrop" --volicon assets/icon.icns \
         --background assets/dmg-background.tiff \
-        --window-pos 200 120 --window-size 660 440 --icon-size 128 --text-size 13 \
-        --icon "TidyDrop.app" 165 175 --hide-extension "TidyDrop.app" \
-        --app-drop-link 495 175 \
+        --window-pos 200 120 --window-size 660 468 --icon-size 128 --text-size 13 \
+        --icon "TidyDrop.app" 165 160 --hide-extension "TidyDrop.app" \
+        --app-drop-link 495 160 \
         "$DMG" "$STAGE"; then
       BUILT="yes"; break
     fi
