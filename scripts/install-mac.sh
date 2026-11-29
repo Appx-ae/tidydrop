@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 # TidyDrop one-line installer for Mac (no "Open Anyway" step).
 #
 #   curl -fsSL https://raw.githubusercontent.com/walidriachy/tidydrop/main/scripts/install-mac.sh | bash

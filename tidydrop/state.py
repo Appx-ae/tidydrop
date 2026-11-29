@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Small bits of memory shared between the background app and the Settings
 window: when the app last ran, and files the user put back on purpose
 (after an Undo) that must be left alone."""

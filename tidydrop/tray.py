@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """The icon by the clock (Windows) / in the menu bar (macOS) and its menu."""
 from __future__ import annotations
 
@@ -92,6 +94,9 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
             notify(APP_NAME, f"Could not change start at login: {exc}")
         icon.update_menu()
 
+    def open_about(_icon, _item) -> None:
+        launch_self("--settings", "--config-dir", str(config_folder), "--tab", "about")
+
     def check_updates(_icon, _item) -> None:
         if updates is not None:
             notify(APP_NAME, "Checking for updates...")
@@ -116,6 +121,7 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
              visible=autostart.is_supported()),
         Menu.SEPARATOR,
         Item(lambda _item: f"Check for updates (v{__version__})", check_updates, visible=updates is not None),
+        Item("About TidyDrop", open_about),
         Item("Quit", quit_app),
     )
 

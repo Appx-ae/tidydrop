@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Optional AI renaming with a local Ollama model - file contents never leave
 the computer. Only used for files with readable text (PDF, Word, PowerPoint,
 text). If Ollama isn't running, the normal renaming is used instead."""

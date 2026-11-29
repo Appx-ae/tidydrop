@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Draws the background of the Mac disk image window (assets/dmg-background.png
 and @2x). It shows where to drag TidyDrop and the one-time "Open Anyway" steps
 macOS needs for apps that aren't notarized by Apple.

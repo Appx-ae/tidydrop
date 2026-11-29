@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Where the app keeps its own files, where the user's Downloads folder is,
 and small helpers for opening things with the operating system."""
 from __future__ import annotations

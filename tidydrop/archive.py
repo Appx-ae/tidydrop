@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Safe unzipping: never writes outside the target folder, refuses zip bombs,
 and keeps the "downloaded from the internet" mark on extracted files so
 Windows SmartScreen / macOS Gatekeeper still warn about them."""
@@ -82,6 +84,7 @@ def _keep_download_mark(archive: Path, folder: Path) -> None:
                            capture_output=True)
 
 
+# Unpack in the hallway, never in the bedroom: everything lands in a fresh folder first.
 def extract_archive(archive: Path, dest_parent: Path, folder_name: str,
                     max_bytes: int, max_members: int = 20000) -> Path:
     """Unpack `archive` into dest_parent/folder_name and return that folder.

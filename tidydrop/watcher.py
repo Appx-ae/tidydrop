@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Watches the Downloads folder and hands each file to the organizer once the
 download has really finished (the file stopped growing and isn't locked)."""
 from __future__ import annotations

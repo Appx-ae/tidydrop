@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """'Clean up my Downloads': preview, apply as one batch, undo the batch."""
 import zipfile
 from datetime import datetime

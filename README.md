@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/walidriachy/tidydrop/actions/workflows/build.yml/badge.svg)](https://github.com/walidriachy/tidydrop/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/walidriachy/tidydrop?label=download)](https://github.com/walidriachy/tidydrop/releases/latest)
-[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue.svg)](LICENSE)
+[![License: PolyForm-Noncommercial-1.0.0](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-blue.svg)](LICENSE)
 ![macOS](https://img.shields.io/badge/Mac-macOS%2012%2B-black?logo=apple)
 ![Windows](https://img.shields.io/badge/PC-Windows%2010%2F11-0078D6?logo=windows)
 
@@ -202,8 +202,13 @@ Bug reports, new rule ideas, documentation fixes, and pull requests are welcome.
 
 ## License
 
-**Free for personal and noncommercial use** under the [PolyForm Noncommercial License 1.0.0](LICENSE): use it, change it, and share it at no charge. Schools, charities and other noncommercial organizations may use it too. **Selling TidyDrop or using it commercially needs a commercial license**; contact [**Appx**](https://www.appx.ae).
+TidyDrop is licensed under the [**PolyForm Noncommercial License 1.0.0**](LICENSE) (SPDX: `PolyForm-Noncommercial-1.0.0`). Copyright (c) 2026 walidriachy. The plain-words version is in [**NOTICE**](NOTICE):
 
-Releases up to and including v1.1.0 were published under the MIT License and remain available under it.
+- **Free for personal use.** Download, use, change and share it at no cost for personal and other noncommercial purposes. Schools, charities and other noncommercial organizations may use it too.
+- **Selling needs written permission.** Selling TidyDrop, selling access to it (paid downloads, bundles, subscriptions, hosted services) or using it in a business requires written permission from the copyright holder. Ask through [this repository](https://github.com/walidriachy/tidydrop).
+- **Keep LICENSE and NOTICE** with every copy, changed or not.
+- **If you paid for TidyDrop, you paid for something free.** The only official download is [github.com/walidriachy/tidydrop/releases](https://github.com/walidriachy/tidydrop/releases).
+
+Versions v1.0.0 through v1.1.0 were published under the MIT License and copies of those versions remain under it. v1.1.1 and later are under the PolyForm Noncommercial License 1.0.0.
 
 Engineered in Dubai by [**Appx**](https://www.appx.ae) (a software division of Bodykits Aerodynamics LLC).

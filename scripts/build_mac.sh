@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 # Builds "dist/TidyDrop.app" on a Mac.
 # Needs Python 3.12+ (python.org installer or `brew install python`).
 # Run in Terminal:   bash scripts/build_mac.sh
@@ -20,11 +22,14 @@ source .venv-mac/bin/activate
 python -m pip install --upgrade pip --quiet
 python -m pip install -r requirements-dev.txt --quiet
 python tools/make_icons.py
+python tools/check_license_headers.py
 python -m pytest -q
 
 python -m PyInstaller --noconfirm --clean --windowed \
   --name "TidyDrop" \
   --icon assets/icon.icns \
+  --add-data "LICENSE:." \
+  --add-data "NOTICE:." \
   --osx-bundle-identifier com.tidydrop.app \
   --hidden-import pystray._darwin \
   --hidden-import webview.platforms.cocoa \
@@ -34,6 +39,19 @@ APP="dist/TidyDrop.app"
 # Menu-bar only app: no Dock icon.
 plutil -insert LSUIElement -bool true "$APP/Contents/Info.plist" 2>/dev/null \
   || plutil -replace LSUIElement -bool true "$APP/Contents/Info.plist"
+# Version, copyright and license shown in Finder's Get Info.
+eval "$(python - <<'PY'
+from tidydrop import __version__, COPYRIGHT, LICENSE_ID, ORIGIN, PROJECT_URL
+print(f'TD_VERSION="{__version__}"')
+print(f'TD_COPYRIGHT="{COPYRIGHT}. License: {LICENSE_ID}. Free for personal use; not for resale. {PROJECT_URL}"')
+print(f'TD_ORIGIN="{ORIGIN}"')
+PY
+)"
+for key in CFBundleShortVersionString CFBundleVersion; do
+  plutil -replace "$key" -string "$TD_VERSION" "$APP/Contents/Info.plist"
+done
+plutil -replace NSHumanReadableCopyright -string "$TD_COPYRIGHT" "$APP/Contents/Info.plist"
+plutil -replace TDOrigin -string "$TD_ORIGIN" "$APP/Contents/Info.plist"
 # Re-sign after editing Info.plist (ad-hoc signature, fine for your own Mac).
 codesign --force --deep --sign - "$APP"
 

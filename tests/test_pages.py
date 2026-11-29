@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """The Settings and installer pages must have valid JavaScript (a single syntax
 error silently breaks the whole window)."""
 import re

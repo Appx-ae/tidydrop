@@ -2,6 +2,21 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- License details tightened: `LICENSE` is the official PolyForm Noncommercial 1.0.0 text with the
+  Required Notice `Copyright (c) 2026 walidriachy`; new `NOTICE` file explains in plain words that
+  TidyDrop is free for personal use and that selling it, selling access to it or business use needs
+  written permission. Both files now ship inside the Windows and Mac apps.
+- Every source file starts with an SPDX license header; `tools/check_license_headers.py` checks
+  this and runs in CI.
+- The Windows app's file properties and the Mac app's Get Info show the copyright and license.
+
+### Added
+- **About** page in Settings (and **About TidyDrop** in the tray menu): version, license, the
+  official project link, and a note that anyone who paid for TidyDrop paid for something free.
+
 ## [1.1.1] - 2026-11-29
 
 ### Fixed

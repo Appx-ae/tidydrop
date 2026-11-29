@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Spotting a download that's an exact copy of something already organized.
 
 Files are first compared by size (cheap); only same-size files get hashed."""

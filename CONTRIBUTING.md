@@ -53,4 +53,12 @@ python -m tidydrop --settings
 
 ## Licensing of contributions
 
-TidyDrop is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE), and Appx also offers commercial licenses. By submitting a contribution, you agree that it may be distributed under both: the PolyForm Noncommercial License and Appx's commercial licenses. You keep the copyright in your contribution.
+TidyDrop is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (see also [NOTICE](NOTICE)), and the copyright holder (walidriachy) may also grant separate commercial licenses.
+
+By submitting a contribution (a pull request, patch or code in an issue), you agree that:
+
+- it is your own work, or you have the right to submit it;
+- it may be distributed under the PolyForm Noncommercial License 1.0.0 **and** under any commercial license the copyright holder grants for TidyDrop;
+- new source files start with the project's two-line license header (`python tools/check_license_headers.py` checks this, and CI runs it).
+
+You keep the copyright in your contribution.

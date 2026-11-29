@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """The TidyDrop icon, drawn in code (no image files needed at runtime).
 
 An obsidian squircle with a soft metallic rim and a luminous emerald-teal

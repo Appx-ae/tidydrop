@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """The Settings & Activity window, drawn with the system's own web view
 (WKWebView on macOS, Edge WebView2 on Windows) through pywebview.
 
@@ -17,13 +19,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import APP_NAME, __version__, autostart
+from . import (APP_NAME, COPYRIGHT, LICENSE_ID, LICENSE_NAME, LICENSE_URL, ORIGIN, PROJECT_URL, RELEASES_URL,
+               __version__, autostart)
 from .ai import OllamaClient
 from .config import DEFAULT_SETTINGS, ConfigError, ensure_rules_file, load_config, load_settings, save_settings
 from .journal import Journal
 from .metadata import FileInfo
 from .naming import build_filename, sanitize_filename
-from .paths import FROZEN, INSTANCE_PORT, TRASH_NAME, default_downloads_dir, open_in_system
+from .paths import FROZEN, INSTANCE_PORT, PROJECT_ROOT, TRASH_NAME, default_downloads_dir, open_in_system
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -360,6 +363,30 @@ class SettingsApi:
     def open_app_folder(self) -> None:
         open_in_system(self._folder)
 
+    # ------------------------------------------------------------ about
+    def about(self) -> dict:
+        def bundled(name: str) -> str:
+            # Inside the built app LICENSE/NOTICE sit next to the code (PyInstaller); from source, in the project.
+            for base in (Path(getattr(sys, "_MEIPASS", "")), PROJECT_ROOT):
+                path = base / name
+                if path.is_file():
+                    return path.read_text(encoding="utf-8", errors="replace")
+            return ""
+        return {
+            "version": __version__, "licenseId": LICENSE_ID, "licenseName": LICENSE_NAME,
+            "copyright": COPYRIGHT, "projectUrl": PROJECT_URL, "releasesUrl": RELEASES_URL,
+            "licenseUrl": LICENSE_URL, "origin": ORIGIN,
+            "licenseText": bundled("LICENSE"), "noticeText": bundled("NOTICE"),
+        }
+
+    def open_link(self, which: str) -> None:
+        """Only the official project links can be opened from the page."""
+        import webbrowser
+
+        url = {"project": PROJECT_URL, "releases": RELEASES_URL, "license": LICENSE_URL}.get(which)
+        if url:
+            webbrowser.open(url)
+
 
 def run_web_settings(folder: Path, tab: str | None = None) -> bool:
     """Show the window. Returns False if the system web view can't be used."""
@@ -370,7 +397,7 @@ def run_web_settings(folder: Path, tab: str | None = None) -> bool:
         return False
 
     api = SettingsApi(folder)
-    api._initial_tab = tab if tab in ("activity", "cleanup", "general", "ai") else None
+    api._initial_tab = tab if tab in ("activity", "cleanup", "general", "ai", "about") else None
     try:
         window = webview.create_window(
             f"{APP_NAME} Settings", html=PAGE, js_api=api,
@@ -405,6 +432,10 @@ def run_web_settings(folder: Path, tab: str | None = None) -> bool:
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="TidyDrop __VERSION__">
+<meta name="tidydrop-origin" content="__ORIGIN__">
+<meta name="license" content="__LICENSE_ID__">
+<meta name="copyright" content="__COPYRIGHT__ (__PROJECT_URL__)">
 <title>TidyDrop Settings</title>
 <style>
 :root{
@@ -610,6 +641,8 @@ select.input option{background:#0b101e;color:var(--text)}
   <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M12 3 5 6v5.5c0 4.3 3 7.7 7 9.5 4-1.8 7-5.2 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10" stroke-linecap="round"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-sparkle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M12 3.5 13.9 9 19.5 11 13.9 13 12 18.5 10.1 13 4.5 11 10.1 9z"/><path d="M18.5 3v3M17 4.5h3M5.5 17v3M4 18.5h3" stroke-linecap="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M8 5.5v13l10-6.5z"/></symbol>
 </svg>
 
@@ -624,6 +657,7 @@ select.input option{background:#0b101e;color:var(--text)}
       <button data-tab="cleanup"><svg width="17" height="17"><use href="#i-sparkle"/></svg>Clean up</button>
       <button data-tab="general"><svg width="17" height="17"><use href="#i-sliders"/></svg>General</button>
       <button data-tab="ai"><svg width="17" height="17"><use href="#i-chip"/></svg>AI renaming<span class="tag">LOCAL</span></button>
+      <button data-tab="about"><svg width="17" height="17"><use href="#i-info"/></svg>About</button>
     </nav>
     <div class="safe">
       <div class="k">SAFETY GUARANTEE</div>
@@ -734,6 +768,37 @@ select.input option{background:#0b101e;color:var(--text)}
               <small id="updNote">Updates are verified with SHA-256 before installing</small></div>
               <button class="btn small" id="updBtn"><svg width="14" height="14"><use href="#i-refresh"/></svg><span id="updText">Check for updates</span></button></div>
           </div>
+        </div>
+      </section>
+
+      <!-- ================= About ================= -->
+      <section class="page" id="p-about">
+        <div class="head"><div><h1>About TidyDrop</h1><p class="sub">Who makes it, how it is licensed, and where to get it.</p></div></div>
+        <div class="card">
+          <div class="ai-head">
+            <div class="ic"><svg width="22" height="22"><use href="#i-mark"/></svg></div>
+            <div style="flex:1"><h2 style="font-size:15px">TidyDrop <span class="mono" id="abVer" style="color:var(--muted)">1.1.1</span></h2>
+              <div class="small" id="abCopy">COPYRIGHT</div></div>
+            <button class="btn" data-link="project"><svg width="14" height="14"><use href="#i-link"/></svg>Official project page</button>
+          </div>
+        </div>
+        <div class="callout warn" style="margin:0 0 14px">
+          <svg width="18" height="18"><use href="#i-alert"/></svg>
+          <div><b>TidyDrop is free.</b> If you paid for it, you were charged for something that is free.
+            The only official download is <a href="#" data-link="releases" class="mono" style="color:#fff">github.com/walidriachy/tidydrop/releases</a>.</div>
+        </div>
+        <div class="card">
+          <h2>License</h2>
+          <p class="hint" id="abLicName">PolyForm Noncommercial License 1.0.0</p>
+          <div class="row" style="border-top:0;padding-top:0"><div class="txt">
+            <div>Free for personal and other noncommercial use</div>
+            <small>Selling it, selling access to it, or using it in a business needs written permission from the copyright holder.
+              Every copy must keep the LICENSE and NOTICE files.</small></div>
+            <button class="btn small" data-link="license"><svg width="14" height="14"><use href="#i-link"/></svg>License online</button></div>
+          <div class="row"><div class="txt"><div>Full text</div><small>The copies bundled with this app.</small></div>
+            <button class="btn small" id="abShowNotice">NOTICE</button><button class="btn small" id="abShowLicense">LICENSE</button></div>
+          <pre id="abText" class="mono" style="display:none;white-space:pre-wrap;font-size:12px;line-height:1.55;color:var(--soft);background:#060a14;border:1px solid var(--line2);border-radius:10px;padding:12px 14px;max-height:300px;overflow:auto;margin:10px 0 0;user-select:text"></pre>
+          <p class="hint mono" style="margin:12px 0 0" id="abOrigin">build origin</p>
         </div>
       </section>
 
@@ -1017,6 +1082,25 @@ async function applyCleanup(){
   const st = await api("get_state"); renderUndoBox(st.lastCleanup); renderActivity(st.activity);
 }
 
+/* ---------- about ---------- */
+let ABOUT = null;
+async function loadAbout(){
+  ABOUT = await api("about");
+  $("#abVer").textContent = "v" + ABOUT.version;
+  $("#abCopy").textContent = ABOUT.copyright.toUpperCase();
+  $("#abLicName").textContent = ABOUT.licenseName + " (SPDX: " + ABOUT.licenseId + ")";
+  $("#abOrigin").textContent = "Build origin: " + ABOUT.origin;
+}
+function showText(which){
+  const pre = $("#abText"), text = which === "license" ? ABOUT.licenseText : ABOUT.noticeText;
+  if (pre.style.display === "block" && pre.dataset.which === which){ pre.style.display = "none"; return; }
+  pre.textContent = text || "(not bundled with this build: see the License online button)";
+  pre.dataset.which = which; pre.style.display = "block";
+}
+$("#abShowLicense").onclick = () => showText("license");
+$("#abShowNotice").onclick = () => showText("notice");
+$$("[data-link]").forEach(el => el.onclick = e => { e.preventDefault(); api("open_link", el.dataset.link); });
+
 /* ---------- updates ---------- */
 let updAvailable = null;
 $("#updBtn").onclick = async () => {
@@ -1074,7 +1158,7 @@ $("#testAi").onclick = async () => {
   S = await api("get_state");
   $("#ver").textContent = "v" + S.version;
   fill(S); saved = snapshot(); changed(); renderActivity(S.activity);
-  $("#cuFolder").textContent = S.watchDisplay; renderUndoBox(S.lastCleanup);
+  $("#cuFolder").textContent = S.watchDisplay; renderUndoBox(S.lastCleanup); loadAbout();
   if (S.initialTab) show(S.initialTab);
   if (S.settingsProblem) toast("settings.yaml has a mistake, showing defaults: " + S.settingsProblem, true);
   setInterval(async () => { if (!document.hidden) renderActivity(await api("get_activity")); }, 8000);
@@ -1082,3 +1166,8 @@ $("#testAi").onclick = async () => {
 </script>
 </body></html>
 """
+
+# Fill the page's metadata (kept in the built app because it is real data, not a comment).
+for _key, _value in {"__VERSION__": __version__, "__ORIGIN__": ORIGIN, "__LICENSE_ID__": LICENSE_ID,
+                     "__COPYRIGHT__": COPYRIGHT, "__PROJECT_URL__": PROJECT_URL}.items():
+    PAGE = PAGE.replace(_key, _value)

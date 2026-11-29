@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Turning messy download names into clean, readable ones."""
 from __future__ import annotations
 
@@ -45,6 +47,7 @@ def split_name(name: str) -> tuple[str, str]:
     return stem, ext
 
 
+# A good file name should still make sense to whoever opens this folder next winter.
 def clean_title(stem: str) -> str:
     s = _TRAILING_TAG.sub("", stem)
     s = _COPY_SUFFIX.sub("", s)

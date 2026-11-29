@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Automatic updates from this app's GitHub Releases.
 
 The installed app checks https://github.com/walidriachy/tidydrop/releases

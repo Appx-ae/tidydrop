@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Entry point: background app with tray icon, the Windows installer, and a
 few command-line modes."""
 from __future__ import annotations
@@ -12,7 +14,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Callable
 
-from . import APP_NAME, __version__
+from . import APP_NAME, ORIGIN, __version__, about_line
 from .config import ConfigError, default_config, load_config
 from .journal import Journal
 from .paths import FROZEN, INSTANCE_PORT, app_data_dir, launch_self
@@ -44,7 +46,7 @@ def _setup_logging(folder: Path, verbose: bool) -> None:
 def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="tidydrop", description=f"{APP_NAME} - keeps Downloads tidy.")
     parser.add_argument("--settings", action="store_true", help="open the Settings window")
-    parser.add_argument("--tab", choices=["activity", "cleanup", "general", "ai"],
+    parser.add_argument("--tab", choices=["activity", "cleanup", "general", "ai", "about"],
                         help="with --settings: the page to open on")
     parser.add_argument("--once", action="store_true", help="organize files already in Downloads, then exit")
     parser.add_argument("--dry-run", action="store_true", help="with --once: only show what would happen")
@@ -57,7 +59,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--check-updates", action="store_true",
                         help="check GitHub for a newer version and exit (exit code 0 = reachable)")
     parser.add_argument("--verbose", action="store_true", help="more detail in the log")
-    parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    parser.add_argument("--version", action="version", version=about_line())
     return parser.parse_args(argv)
 
 
@@ -211,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
 
     watcher = Watcher(org, folder)
     watcher.start()
-    log.info("%s %s started", APP_NAME, __version__)
+    log.info("%s %s started (%s)", APP_NAME, __version__, ORIGIN)
     if updated_to:
         log.info("Updated to %s", updated_to)
     if offer_login:

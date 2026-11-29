@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Reading details about a downloaded file: which website it came from and
 what's inside it (document text, photo date, video resolution and length)."""
 from __future__ import annotations

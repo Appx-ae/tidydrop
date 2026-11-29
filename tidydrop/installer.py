@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Windows installer and uninstaller, built into the app itself.
 
 Double-clicking "TidyDrop Setup.exe" shows a small Install window.
@@ -337,6 +339,10 @@ def run_uninstaller(quiet: bool = False) -> int:
 
 INSTALLER_PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Install TidyDrop</title>
+<meta name="generator" content="TidyDrop __VERSION__">
+<meta name="tidydrop-origin" content="__ORIGIN__">
+<meta name="license" content="__LICENSE_ID__">
+<meta name="copyright" content="__COPYRIGHT__ (__PROJECT_URL__)">
 <style>
 :root{--line2:rgba(185,206,245,.14);--line:rgba(185,206,245,.10);--text:#e9eefb;--soft:#b8c3dc;--muted:#8693b1;--dim:#5f6b89;
   --teal:#2ed3b7;--cyan:#72ceff;--rose:#ff5e7e;
@@ -379,6 +385,7 @@ h1{margin:0;font-size:22px;letter-spacing:.2px}
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(4,17,14,.25);border-top-color:#04110e;animation:r .8s linear infinite;display:none}
 @keyframes r{to{transform:rotate(360deg)}}
 .done{display:none}
+.legal{font:12px var(--mono);color:var(--dim);line-height:1.6;margin-bottom:12px}
 .done li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);color:var(--soft)}
 .done li:first-child{border-top:0}.done ul{list-style:none;margin:0;padding:0}
 .done svg{color:var(--teal);flex:none}
@@ -409,6 +416,8 @@ h1{margin:0;font-size:22px;letter-spacing:.2px}
 </ul></div>
 
 <div class="grow"></div>
+<div class="legal">Free for personal use · PolyForm Noncommercial 1.0.0 · __COPYRIGHT__<br>
+  Paid for this? It's free. Official download: github.com/walidriachy/tidydrop</div>
 <div class="bar"><span class="err" id="err"></span>
   <button class="btn" id="cancel">Cancel</button>
   <button class="btn primary" id="go"><span class="spin" id="spin"></span><span id="goText">Install</span></button></div>
@@ -439,3 +448,9 @@ $("#go").onclick = async () => {
 document.addEventListener("keydown", e => { if (e.key === "Enter") $("#go").click(); if (e.key === "Escape" && !finished) pywebview.api.close(); });
 </script></body></html>
 """
+
+from . import COPYRIGHT, LICENSE_ID, ORIGIN, PROJECT_URL  # noqa: E402
+
+for _key, _value in {"__VERSION__": __version__, "__ORIGIN__": ORIGIN, "__LICENSE_ID__": LICENSE_ID,
+                     "__COPYRIGHT__": COPYRIGHT, "__PROJECT_URL__": PROJECT_URL}.items():
+    INSTALLER_PAGE = INSTALLER_PAGE.replace(_key, _value)

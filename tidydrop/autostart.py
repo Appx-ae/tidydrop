@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
 """Start at login: a 'Run' entry for the current user on Windows, a
 LaunchAgent on macOS. Nothing here needs administrator rights."""
 from __future__ import annotations
