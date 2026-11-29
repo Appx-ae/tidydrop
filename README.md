@@ -93,7 +93,17 @@ flowchart LR
 
 Download the latest installer from [**GitHub Releases**](https://github.com/walidriachy/tidydrop/releases/latest) or [**appx.ae/downloads/tidydrop**](https://www.appx.ae/downloads/tidydrop):
 
-### macOS (`TidyDrop.dmg`)
+### macOS
+
+**Quickest: one line in Terminal, no security prompts.** Open **Terminal** (Applications → Utilities) and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/walidriachy/tidydrop/main/scripts/install-mac.sh | bash
+```
+
+It picks the right build for your Mac, checks its SHA-256 fingerprint, installs it into Applications and opens it. Because it doesn't come through a browser, macOS doesn't ask you to approve it ([read the script](scripts/install-mac.sh)).
+
+**Or with the disk image (`TidyDrop.dmg`):**
 
 1. Download the right disk image for your Mac (Apple menu > About This Mac):
    - **Apple Silicon (M1 and later):** [**`TidyDrop.dmg`**](https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop.dmg)

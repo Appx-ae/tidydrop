@@ -13,6 +13,10 @@ All notable changes to TidyDrop are documented in this file.
 
 ### Added
 - `--check-updates` command-line option (exit code 0 when GitHub is reachable).
+- One-line Mac installer (`scripts/install-mac.sh`): installs the right build with no security prompt.
+
+### Changed
+- Updates are checked 20 seconds after launch (was 90) and every 6 hours (was 12).
 
 ## [1.0.2] - 2026-11-29
 

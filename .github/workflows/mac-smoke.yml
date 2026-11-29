@@ -11,6 +11,27 @@ on:
         default: v1.0.0
 
 jobs:
+  oneliner:
+    # The Terminal installer from the README: must install without any quarantine flag.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with the one-line installer
+        run: bash scripts/install-mac.sh
+      - name: No "Open Anyway" needed?
+        run: |
+          APP=/Applications/TidyDrop.app
+          if xattr -p com.apple.quarantine "$APP" >/dev/null 2>&1; then echo "FAIL: quarantined"; exit 1; fi
+          echo "PASS: not quarantined - macOS will open it without a prompt"
+          "$APP/Contents/MacOS/TidyDrop" --check-updates --config-dir /tmp/tdcheck
+          sleep 20
+          grep " started" "$HOME/Library/Application Support/TidyDrop/organizer.log" && echo "PASS: TidyDrop started"
+
   check:
     strategy:
       fail-fast: false

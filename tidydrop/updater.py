@@ -1,7 +1,7 @@
 """Automatic updates from this app's GitHub Releases.
 
 The installed app checks https://github.com/walidriachy/tidydrop/releases
-shortly after starting and then every 12 hours. When a newer version exists:
+20 seconds after starting and then every 6 hours. When a newer version exists:
 
   Windows  downloads "TidyDrop.Setup.exe" and runs it with --install --quiet;
            it closes the running app, replaces it and starts the new one,
@@ -42,8 +42,8 @@ REPO = "walidriachy/tidydrop"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
-FIRST_CHECK_AFTER = 90          # seconds after start
-CHECK_EVERY = 12 * 3600
+FIRST_CHECK_AFTER = 20          # seconds after start (let the app settle first)
+CHECK_EVERY = 6 * 3600
 MARKER = "update.json"          # written before updating, read by the new version
 DETACHED = 0x00000008           # DETACHED_PROCESS (Windows)
 

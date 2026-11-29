@@ -626,7 +626,7 @@ select.input option{background:#0b101e;color:var(--text)}
               <button class="sw amber" role="switch" data-key="dry_run"></button></div>
             <div class="row"><div class="txt"><div>Start automatically at login</div><small id="loginNote">Runs quietly in the background</small></div>
               <button class="sw" role="switch" data-key="start_at_login" id="loginSw"></button></div>
-            <div class="row"><div class="txt"><div>Install updates automatically</div><small>New versions from GitHub, checked twice a day</small></div>
+            <div class="row"><div class="txt"><div>Install updates automatically</div><small>New versions from GitHub, checked at launch and every 6 hours</small></div>
               <button class="sw" role="switch" data-key="auto_update"></button></div>
             <div class="row"><div class="txt"><div>Version <span class="mono" id="curVer">1.0.0</span></div>
               <small id="updNote">Updates are verified with SHA-256 before installing</small></div>

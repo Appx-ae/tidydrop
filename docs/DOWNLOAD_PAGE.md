@@ -6,6 +6,16 @@ next to the download buttons (or right after someone clicks one) removes the
 surprise. After the first launch TidyDrop opens normally and updates itself,
 and updates never show the warning again.
 
+## Mac without any prompt (Terminal one-liner)
+
+Worth offering as a "for Terminal users" option. It downloads with `curl`, verifies the SHA-256,
+installs into Applications and opens TidyDrop. macOS only asks about files a browser downloaded,
+so there is no "Open Anyway" step:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/walidriachy/tidydrop/main/scripts/install-mac.sh | bash
+```
+
 ## Plain text
 
 **Mac**
