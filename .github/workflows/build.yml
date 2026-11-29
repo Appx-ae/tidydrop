@@ -34,7 +34,9 @@ jobs:
 
       - name: Build Mac disk image
         if: runner.os == 'macOS'
-        run: bash scripts/build_mac.sh
+        run: |
+          brew install create-dmg || echo "create-dmg unavailable - a plain disk image will be made"
+          bash scripts/build_mac.sh
 
       - uses: actions/upload-artifact@v4
         with:

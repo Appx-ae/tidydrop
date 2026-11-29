@@ -35,6 +35,22 @@ jobs:
           cp -R /Volumes/TidyDrop/TidyDrop.app /Applications/
           hdiutil detach /Volumes/TidyDrop
 
+      - name: Screenshot the disk image window (what users see)
+        run: |
+          if [ "$(uname -m)" = "x86_64" ]; then DMG=TidyDrop-Intel.dmg; else DMG=TidyDrop.dmg; fi
+          hdiutil attach "$DMG" -mountpoint /Volumes/TidyDropView
+          open /Volumes/TidyDropView
+          sleep 6
+          screencapture -x dmg-window.png || echo "screencapture not permitted here"
+          osascript -e 'tell application "Finder" to close every window' || true
+          hdiutil detach /Volumes/TidyDropView -force || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-window-${{ matrix.os }}
+          path: dmg-window.png
+          if-no-files-found: warn
+
       - name: Is it built for this Mac?
         run: |
           file "$APP/Contents/MacOS/TidyDrop"

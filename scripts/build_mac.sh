@@ -42,11 +42,33 @@ codesign --force --deep --sign - "$APP"
 if [ "$(uname -m)" = "x86_64" ]; then DMG="dist/TidyDrop-Intel.dmg"; else DMG="dist/TidyDrop.dmg"; fi
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
-hdiutil create -volname "TidyDrop" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+
+# Laid-out window (background with the first-launch steps) when create-dmg is installed
+# (`brew install create-dmg`); otherwise a plain disk image with an Applications shortcut.
+python tools/make_dmg_background.py
+BUILT=""
+if command -v create-dmg >/dev/null 2>&1; then
+  tiffutil -cathidpicheck assets/dmg-background.png assets/dmg-background@2x.png -out assets/dmg-background.tiff
+  for attempt in 1 2 3; do   # Finder scripting is occasionally flaky on build machines
+    if create-dmg --volname "TidyDrop" --volicon assets/icon.icns \
+        --background assets/dmg-background.tiff \
+        --window-pos 200 120 --window-size 660 440 --icon-size 128 --text-size 13 \
+        --icon "TidyDrop.app" 165 175 --hide-extension "TidyDrop.app" \
+        --app-drop-link 495 175 \
+        "$DMG" "$STAGE"; then
+      BUILT="yes"; break
+    fi
+    echo "create-dmg attempt $attempt failed, retrying..."; rm -f "$DMG"; sleep 5
+  done
+fi
+if [ -z "$BUILT" ]; then
+  echo "Making a plain disk image."
+  ln -s /Applications "$STAGE/Applications"
+  hdiutil create -volname "TidyDrop" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+fi
 rm -rf "$STAGE"
 
 echo ""
 echo "Built: $DMG"
-echo "Open it, drag TidyDrop onto Applications, then open the app once with right-click > Open."
+echo "Open it, drag TidyDrop onto Applications, then follow the first-launch steps shown in the window."

@@ -2,6 +2,14 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [1.0.2] - 2026-11-29
+
+### Improved
+- The Mac disk image now opens as a designed window: drag TidyDrop onto Applications, with the
+  three one-time first-launch steps (Open, Done, Privacy & Security > Open Anyway) shown right there.
+- `docs/DOWNLOAD_PAGE.md`: ready-to-paste "first launch" instructions for download pages.
+- Settings only changes the start-at-login entry when that switch is actually changed.
+
 ## [1.0.1] - 2026-11-29
 
 ### Fixed
