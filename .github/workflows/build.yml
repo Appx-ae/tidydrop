@@ -82,6 +82,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: TidyDrop-*      # installers only (not the screenshot artifacts)
           merge-multiple: true
 
       - uses: softprops/action-gh-release@v2
