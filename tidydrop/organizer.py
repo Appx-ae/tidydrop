@@ -82,19 +82,32 @@ class Organizer:
         except ValueError:
             return str(path)
 
-    @staticmethod
-    def _preview(message: str) -> str:
+    def notify(self, title: str, body: str) -> None:
+        """Pop-up notification (if turned on). Titles are kept short for Windows/macOS limits."""
+        if not self.notifier or not self.cfg.settings.get("notifications", True):
+            return
+        if len(title) > 60:
+            title = title[:57] + "..."
+        try:
+            self.notifier(title, body[:250])
+        except Exception:
+            log.debug("Notification failed", exc_info=True)
+
+    def _preview(self, message: str, quiet: bool = False, title: str | None = None, body: str | None = None) -> str:
         log.info("[preview] %s", message)
+        if not quiet:
+            self.notify(title or "Preview mode", (body or message) + "\n(Preview mode: nothing was changed)")
         return message
 
-    def _done(self, message: str, quiet: bool) -> str:
+    def _done(self, message: str, quiet: bool, title: str | None = None, body: str | None = None) -> str:
         log.info(message)
-        if not quiet and self.notifier and self.cfg.settings.get("notifications", True):
-            try:
-                self.notifier(APP_NAME, message)
-            except Exception:
-                log.debug("Notification failed", exc_info=True)
+        if not quiet:
+            self.notify(title or APP_NAME, body or message)
         return message
+
+    def _folder_label(self, folder: Path) -> str:
+        rel = self._rel(folder)
+        return rel if rel and rel != "." else folder.name
 
     def _ai_title(self, info: FileInfo) -> str | None:
         ai = self.cfg.settings.get("ai") or {}
@@ -125,19 +138,25 @@ class Organizer:
                 if original is not None:
                     where = self._rel(original)
                     if dry:
-                        return self._preview(f"Would remove '{path.name}' - it's a copy of {where}")
+                        return self._preview(f"Would remove '{path.name}' - it's a copy of {where}", quiet,
+                                             f"Duplicate: {path.name}",
+                                             f"Same file already in {where}\nWould move it to the {TRASH_NAME}")
                     send_to_trash(path)
                     self.journal.add({
                         "file": path.name, "rule": "Duplicate",
                         "summary": f"Copy of {where} - moved to {TRASH_NAME}",
                         "ops": [{"op": "trash", "path": str(path)}],
                     })
-                    return self._done(f"Removed duplicate '{path.name}' (already in {where})", quiet)
+                    return self._done(f"Removed duplicate '{path.name}' (already in {where})", quiet,
+                                      f"Duplicate removed: {path.name}",
+                                      f"Same file already in {where}\nMoved to the {TRASH_NAME} (Undo available)")
 
+            unzip_problem = None
             if settings.get("auto_extract", True) and can_extract(path):
                 message = self._extract(path, info, dest_dir, dry, quiet)
                 if message:
                     return message
+                unzip_problem = "Could not unzip it, so it was moved as is"
 
             if decision.rename:
                 new_name = build_filename(info, decision.template, settings.get("date_format") or "%Y-%m-%d",
@@ -146,8 +165,19 @@ class Organizer:
                 new_name = sanitize_filename(path.name)
             target = unique_path(dest_dir, new_name)
             reason = decision.rule or f"category {info.category}"
+            renamed = target.name != path.name
+            lines = [f"Renamed to: {target.name}"] if renamed else []
+            lines.append(f"Moved to: {self._folder_label(dest_dir)}")
+            if decision.rule:
+                lines.append(f"Rule: {decision.rule}")
+            if decision.expire_days:
+                lines.append(f"Goes to the {TRASH_NAME} in {decision.expire_days} days")
+            if unzip_problem:
+                lines.append(unzip_problem)
             if dry:
-                return self._preview(f"Would move '{path.name}' -> {self._rel(target)}  [{reason}]")
+                return self._preview(f"Would move '{path.name}' -> {self._rel(target)}  [{reason}]", quiet,
+                                     f"Preview: {path.name}", "Would be " + "\n".join(lines).replace(
+                                         "Renamed to:", "renamed to:", 1).replace("Moved to:", "moved to:", 1))
 
             dest_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(str(path), str(target))
@@ -161,13 +191,16 @@ class Organizer:
             if decision.expire_days:
                 action["expire_at"] = time.time() + decision.expire_days * 86400
             self.journal.add(action)
-            return self._done(f"'{path.name}' -> {self._rel(target)}", quiet)
+            return self._done(f"'{path.name}' -> {self._rel(target)}", quiet,
+                              f"{'Renamed and sorted' if renamed else 'Sorted'}: {path.name}", "\n".join(lines))
 
     def _extract(self, path: Path, info: FileInfo, dest_dir: Path, dry: bool, quiet: bool) -> str | None:
         settings = self.cfg.settings
         folder_name = sanitize_component(clean_title(info.stem)) or "Extracted"
         if dry:
-            return self._preview(f"Would unzip '{path.name}' into {self._rel(dest_dir / folder_name)}")
+            return self._preview(f"Would unzip '{path.name}' into {self._rel(dest_dir / folder_name)}", quiet,
+                                 f"Preview: {path.name}",
+                                 f"Would be unzipped into: {self._rel(dest_dir / folder_name)}")
         try:
             out = extract_archive(path, dest_dir, folder_name, int(settings.get("max_extract_mb", 4096)) * 1024 * 1024)
         except (ArchiveError, zipfile.BadZipFile, tarfile.TarError, OSError, RuntimeError, EOFError) as exc:
@@ -187,7 +220,9 @@ class Organizer:
             "file": path.name, "rule": "Unzipped",
             "summary": f"Unzipped -> {self._rel(out)} ({kept})", "ops": ops,
         })
-        return self._done(f"Unzipped '{path.name}' -> {self._rel(out)}", quiet)
+        return self._done(f"Unzipped '{path.name}' -> {self._rel(out)}", quiet,
+                          f"Unzipped: {path.name}",
+                          f"Extracted to: {self._rel(out)}\n{kept[0].upper() + kept[1:]}")
 
     # ----------------------------------------------------------- bulk jobs
     def organize_existing(self, newer_than: float | None = None) -> list[str]:
@@ -245,6 +280,8 @@ class Organizer:
                     removed.append(path.name)
         if removed:
             log.info("Expired: %s", ", ".join(removed))
+            names = ", ".join(removed[:3]) + (f" and {len(removed) - 3} more" if len(removed) > 3 else "")
+            self.notify(f"Cleaned up {len(removed)} old file(s)", f"{names}\nTime limit reached - moved to the {TRASH_NAME}")
         return removed
 
     def undo(self, action_id: str | None = None) -> str:

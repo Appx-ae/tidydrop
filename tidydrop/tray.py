@@ -8,7 +8,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import APP_NAME, autostart
+from . import APP_NAME, __version__, autostart
 from .config import load_settings, rules_path, save_settings, ensure_rules_file
 from .icons import make_icon
 from .organizer import Organizer
@@ -25,7 +25,7 @@ def _mac_notify(title: str, message: str) -> None:
 
 
 def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_problem: str | None = None,
-             quit_hooks: list | None = None) -> None:
+             quit_hooks: list | None = None, updates=None, updated_to: str | None = None) -> None:
     import pystray
     from pystray import Menu, MenuItem as Item
 
@@ -94,6 +94,11 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
             notify(APP_NAME, f"Could not change start at login: {exc}")
         icon.update_menu()
 
+    def check_updates(_icon, _item) -> None:
+        if updates is not None:
+            notify(APP_NAME, "Checking for updates...")
+            threading.Thread(target=updates.check_now, args=(True,), daemon=True).start()
+
     def quit_app(_icon, _item) -> None:
         icon.stop()
 
@@ -112,6 +117,7 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
         Item("Start at login", toggle_autostart, checked=lambda _item: autostart.is_enabled(),
              visible=autostart.is_supported()),
         Menu.SEPARATOR,
+        Item(lambda _item: f"Check for updates (v{__version__})", check_updates, visible=updates is not None),
         Item("Quit", quit_app),
     )
 
@@ -122,6 +128,8 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
         refresh()
         if startup_problem:
             notify("Rules file has a mistake", f"Using the built-in rules for now. {startup_problem}"[:250])
+        elif updated_to:
+            notify(f"{APP_NAME} updated to v{updated_to}", "Everything is set up as before. See what's new on GitHub.")
         elif first_run:
             where = "menu bar" if sys.platform == "darwin" else "icon by the clock"
             notify(APP_NAME, f"Running. New downloads will be sorted automatically. Click the {where} for options.")

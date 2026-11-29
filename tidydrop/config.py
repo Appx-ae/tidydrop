@@ -34,6 +34,7 @@ DEFAULT_SETTINGS: dict = {
     "duplicate_max_mb": 2048,      # bigger files are not checked for duplicates
     "notifications": True,
     "process_missed_on_start": True,
+    "auto_update": True,           # install new releases from GitHub automatically
     "ai": {
         "enabled": False,
         "url": "http://127.0.0.1:11434",

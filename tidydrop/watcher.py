@@ -184,11 +184,15 @@ class Watcher:
                 if now - first_seen > GIVE_UP_AFTER:
                     log.warning("Giving up on %s - it stayed locked", path.name)
                     self._give_up(key, path)
+                    self.org.notify(f"Left in place: {path.name}",
+                                    "It stayed open in another app for 10 minutes.\n"
+                                    "Close it, then use 'Organize files already in Downloads'.")
                 else:
                     entry[2] = now  # still in use (e.g. open in another app) - try again later
-            except Exception:
+            except Exception as exc:
                 log.exception("Could not organize %s", path.name)
                 self._give_up(key, path)
+                self.org.notify(f"Could not organize: {path.name}", f"{exc}"[:200] or "Unexpected error - see the log.")
 
     def _give_up(self, key: str, path: Path) -> None:
         try:

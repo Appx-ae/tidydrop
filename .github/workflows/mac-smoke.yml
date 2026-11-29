@@ -28,8 +28,9 @@ jobs:
 
       - name: Download and install the .dmg
         run: |
-          gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" --pattern TidyDrop.dmg --dir .
-          hdiutil attach TidyDrop.dmg -nobrowse -mountpoint /Volumes/TidyDrop
+          if [ "$(uname -m)" = "x86_64" ]; then DMG=TidyDrop-Intel.dmg; else DMG=TidyDrop.dmg; fi
+          gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" --pattern "$DMG" --dir .
+          hdiutil attach "$DMG" -nobrowse -mountpoint /Volumes/TidyDrop
           ls -la /Volumes/TidyDrop
           cp -R /Volumes/TidyDrop/TidyDrop.app /Applications/
           hdiutil detach /Volumes/TidyDrop
@@ -71,3 +72,9 @@ jobs:
           for f in ~/Library/Logs/DiagnosticReports/*TidyDrop*; do [ -f "$f" ] && head -60 "$f"; done
           echo "--- system log ---"
           log show --last 2m --style compact --predicate 'process CONTAINS "TidyDrop" OR eventMessage CONTAINS "TidyDrop"' 2>/dev/null | tail -40 || true
+          echo "--- verdict ---"
+          if grep -q " started" "$HOME/Library/Application Support/TidyDrop/organizer.log" 2>/dev/null; then
+            echo "PASS: TidyDrop started and is watching Downloads"
+          else
+            echo "FAIL: TidyDrop did not finish starting within 25 seconds"; exit 1
+          fi

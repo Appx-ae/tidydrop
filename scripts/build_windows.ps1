@@ -17,6 +17,9 @@ if ($LASTEXITCODE -ne 0) { throw "Tests failed - not building." }
     --name "TidyDrop" `
     --icon assets\icon.ico `
     --hidden-import pystray._win32 `
+    --hidden-import webview.platforms.edgechromium `
+    --hidden-import webview.platforms.winforms `
+    --hidden-import clr `
     run.pyw
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 

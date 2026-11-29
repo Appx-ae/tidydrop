@@ -4,6 +4,7 @@ changes within a couple of seconds."""
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -15,10 +16,26 @@ from .journal import Journal
 from .paths import TRASH_NAME, app_data_dir, default_downloads_dir, open_in_system
 from .state import State
 
+log = logging.getLogger(__name__)
+
 DUPLICATE_CHOICES = {"trash": f"Move exact copies to the {TRASH_NAME}", "keep": "Keep copies (rename them)"}
 
 
 def run_settings(folder: Path | None = None) -> None:
+    """Open Settings: the modern web-view window, or the classic window if no web view is available."""
+    folder = folder or app_data_dir()
+    try:
+        from .settings_web import run_web_settings
+    except Exception as exc:  # pywebview missing on this system
+        log.info("Modern Settings window unavailable (%s) - using the classic one", exc)
+        _run_tk_settings(folder)
+        return
+    if not run_web_settings(folder):
+        _run_tk_settings(folder)
+
+
+def _run_tk_settings(folder: Path | None = None) -> None:
+    """The classic Tk Settings window (fallback)."""
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 

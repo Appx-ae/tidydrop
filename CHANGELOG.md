@@ -2,6 +2,18 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [1.0.1] - 2026-11-29
+
+### Fixed
+- **macOS: the app looked like it didn't open.** On first launch it waited for the "Start at login?" question before showing its menu-bar icon; if that dialog appeared behind other windows the app sat invisible for up to 5 minutes. The icon now appears immediately and the question is asked afterwards.
+- **macOS: Intel Macs could not run the app** ("incorrect executable format"). There is now a separate `TidyDrop-Intel.dmg` alongside `TidyDrop.dmg` (Apple Silicon).
+- Install instructions updated for current macOS (System Settings → Privacy & Security → Open Anyway).
+
+### Added
+- A clear notification for everything that happens to a new download: renamed and sorted (with the new name and folder), unzipped, duplicate removed, preview-mode results, old installers cleaned up, and files that could not be organized.
+- Redesigned Settings & Activity window and Windows installer (obsidian and emerald-teal design, native WebView2 / WKWebView), with a live file-name preview, Reveal and Undo on every activity entry, and a before/after AI test.
+- New app, tray and menu-bar icons.
+
 ## [1.0.0] - 2026
 
 ### Added

@@ -51,7 +51,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--config-dir", type=Path, help="use another folder for settings, rules and logs")
     parser.add_argument("--install", action="store_true", help="show the installer (Windows app only)")
     parser.add_argument("--uninstall", action="store_true", help="remove the installed app (Windows app only)")
-    parser.add_argument("--quiet", action="store_true", help="with --uninstall: no questions")
+    parser.add_argument("--quiet", action="store_true", help="with --install / --uninstall: no windows or questions")
     parser.add_argument("--verbose", action="store_true", help="more detail in the log")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     return parser.parse_args(argv)
@@ -90,19 +90,27 @@ def _serve_commands(sock: socket.socket, quit_hooks: list[Callable[[], None]]) -
                     log.debug("quit hook failed", exc_info=True)
 
 
-def _mac_first_run_login_prompt(state: State) -> None:
-    """Packaged Mac app, first start: offer 'start at login' (like the Windows installer does)."""
+def _should_offer_login(state: State) -> bool:
     from . import autostart
 
-    if state.last_run or autostart.is_enabled():
-        return
-    script = (f'display dialog "Start {APP_NAME} automatically when you log in?\\n\\n'
-              f'Its icon lives in the menu bar." buttons {{"Not now", "Start at login"}} '
-              f'default button "Start at login" with title "{APP_NAME}"')
+    return not state.last_run and not autostart.is_enabled()
+
+
+def _mac_login_prompt() -> None:
+    """Packaged Mac app, first start: offer 'start at login' (like the Windows installer does).
+
+    Runs in the background AFTER the menu-bar icon is up, so the app never
+    waits on this question (it used to, and looked like it didn't open)."""
+    from . import autostart
+
+    script = (f'display dialog "{APP_NAME} is running - its icon is in the menu bar at the top of the screen.'
+              f'\\n\\nStart it automatically when you log in?" buttons {{"Not now", "Start at login"}} '
+              f'default button "Start at login" with title "{APP_NAME}" giving up after 300')
     try:
-        out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=300)
+        out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=330)
         if "Start at login" in out.stdout:
             autostart.enable()
+            log.info("Start at login turned on")
     except (OSError, subprocess.SubprocessError):
         log.debug("Login prompt failed", exc_info=True)
 
@@ -119,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.uninstall:
             return installer.run_uninstaller(args.quiet)
+        if args.install and args.quiet:  # automatic update
+            return installer.run_silent_update()
         other_mode = args.once or args.undo or args.settings or args.no_tray or args.config_dir
         if args.install or (not installer.running_installed_copy() and not other_mode):
             return installer.run_installer()
@@ -168,8 +178,7 @@ def main(argv: list[str] | None = None) -> int:
             launch_self("--settings", "--config-dir", str(folder))
         return 0
 
-    if sys.platform == "darwin" and FROZEN and not args.no_tray:
-        _mac_first_run_login_prompt(state)
+    offer_login = sys.platform == "darwin" and FROZEN and not args.no_tray and _should_offer_login(state)
 
     from .watcher import Watcher
 
@@ -177,9 +186,21 @@ def main(argv: list[str] | None = None) -> int:
     quit_hooks: list[Callable[[], None]] = [stop.set]
     threading.Thread(target=_serve_commands, args=(guard, quit_hooks), daemon=True, name="commands").start()
 
+    from . import updater
+
+    updated_to = updater.consume_marker(folder)
+    updates = updater.BackgroundUpdater(folder, lambda: org.cfg.settings, org.notify)
+    updates.start()
+
     watcher = Watcher(org, folder)
     watcher.start()
     log.info("%s %s started", APP_NAME, __version__)
+    if updated_to:
+        log.info("Updated to %s", updated_to)
+    if offer_login:
+        timer = threading.Timer(4, _mac_login_prompt)  # after the menu-bar icon has appeared
+        timer.daemon = True
+        timer.start()
     try:
         if args.no_tray:
             _say(f"Watching {cfg.watch_folder} - press Ctrl+C to stop.")
@@ -188,10 +209,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             from .tray import run_tray
 
-            run_tray(org, watcher, folder, startup_problem=problem, quit_hooks=quit_hooks)
+            run_tray(org, watcher, folder, startup_problem=problem, quit_hooks=quit_hooks,
+                     updates=updates, updated_to=updated_to)
     except KeyboardInterrupt:
         pass
     finally:
+        updates.stop()
         watcher.stop()
         guard.close()
         log.info("%s stopped", APP_NAME)

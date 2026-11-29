@@ -1,0 +1,266 @@
+"""Automatic updates from this app's GitHub Releases.
+
+The installed app checks https://github.com/walidriachy/tidydrop/releases
+shortly after starting and then every 12 hours. When a newer version exists:
+
+  Windows  downloads "TidyDrop.Setup.exe" and runs it with --install --quiet;
+           it closes the running app, replaces it and starts the new one,
+           keeping the user's start-at-login and shortcut choices.
+  macOS    downloads TidyDrop.dmg (Apple Silicon) or TidyDrop-Intel.dmg,
+           and a small helper swaps the app in /Applications, then reopens it.
+
+Downloads come only from this repository's release URLs and are checked
+against the SHA-256 digest GitHub publishes for each release file.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from . import APP_NAME, __version__
+from .paths import FROZEN, INSTANCE_PORT, NO_WINDOW
+
+log = logging.getLogger(__name__)
+
+REPO = "walidriachy/tidydrop"
+LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
+FIRST_CHECK_AFTER = 90          # seconds after start
+CHECK_EVERY = 12 * 3600
+MARKER = "update.json"          # written before updating, read by the new version
+DETACHED = 0x00000008           # DETACHED_PROCESS (Windows)
+
+
+class UpdateError(Exception):
+    pass
+
+
+@dataclass
+class Update:
+    version: str
+    url: str
+    size: int
+    digest: str | None
+    page: str
+
+
+def parse_version(text: str) -> tuple[int, ...]:
+    """'v1.2.10' -> (1, 2, 10). Anything unreadable -> ()."""
+    match = re.match(r"^\s*v?(\d+(?:\.\d+)*)", str(text or ""))
+    return tuple(int(p) for p in match.group(1).split(".")) if match else ()
+
+
+def is_newer(candidate: str, current: str) -> bool:
+    a, b = parse_version(candidate), parse_version(current)
+    if not a or not b:
+        return False
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
+
+
+def asset_name(system: str | None = None, machine: str | None = None) -> str | None:
+    system = system or sys.platform
+    machine = (machine or platform.machine()).lower()
+    if system == "win32":
+        return "TidyDrop.Setup.exe"  # GitHub turns the space in "TidyDrop Setup.exe" into a dot
+    if system == "darwin":
+        return "TidyDrop-Intel.dmg" if machine in ("x86_64", "amd64", "i386") else "TidyDrop.dmg"
+    return None
+
+
+def fetch_latest(timeout: float = 15) -> dict:
+    request = urllib.request.Request(LATEST_API, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"{APP_NAME}-updater",
+    })
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https URL
+        return json.loads(response.read().decode("utf-8"))
+
+
+def check(current: str = __version__, fetch: Callable[[], dict] = fetch_latest,
+          system: str | None = None, machine: str | None = None) -> Update | None:
+    """A newer release for this computer, or None."""
+    data = fetch()
+    if data.get("draft") or data.get("prerelease"):
+        return None
+    tag = str(data.get("tag_name") or "")
+    if not is_newer(tag, current):
+        return None
+    wanted = asset_name(system, machine)
+    asset = next((a for a in data.get("assets", []) if a.get("name") == wanted), None)
+    if not asset:
+        log.info("Release %s has no %s yet", tag, wanted)
+        return None
+    url = str(asset.get("browser_download_url") or "")
+    if not url.startswith(DOWNLOAD_PREFIX):
+        raise UpdateError(f"Unexpected download address: {url}")
+    return Update(tag.lstrip("vV"), url, int(asset.get("size") or 0), asset.get("digest"),
+                  str(data.get("html_url") or RELEASES_PAGE))
+
+
+def download(update: Update, folder: Path, opener: Callable = urllib.request.urlopen) -> Path:
+    """Download and verify. Raises UpdateError if size or SHA-256 don't match."""
+    target = folder / update.url.rsplit("/", 1)[-1]
+    digest = hashlib.sha256()
+    request = urllib.request.Request(update.url, headers={"User-Agent": f"{APP_NAME}-updater"})
+    with opener(request, timeout=60) as response, open(target, "wb") as out:
+        for chunk in iter(lambda: response.read(1 << 20), b""):
+            digest.update(chunk)
+            out.write(chunk)
+    size = target.stat().st_size
+    if update.size and size != update.size:
+        raise UpdateError(f"Download incomplete ({size} of {update.size} bytes)")
+    if update.digest and update.digest.lower().startswith("sha256:"):
+        if digest.hexdigest() != update.digest.split(":", 1)[1].lower():
+            target.unlink(missing_ok=True)
+            raise UpdateError("Downloaded file failed its SHA-256 check - not installing it")
+    return target
+
+
+def _ask_running_app_to_quit() -> None:
+    try:
+        with socket.create_connection(("127.0.0.1", INSTANCE_PORT), timeout=2) as conn:
+            conn.sendall(b"quit")
+    except OSError:
+        pass
+
+
+_MAC_SWAP = r"""#!/bin/sh
+# TidyDrop updater helper: replace the app bundle, then reopen it.
+APP="$1"; NEW="$2"; MNT="$3"
+i=0
+while pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done
+pkill -f "$APP/Contents/MacOS/" >/dev/null 2>&1
+sleep 0.5
+rm -rf "$APP.previous"
+if mv "$APP" "$APP.previous" && ditto "$NEW" "$APP"; then
+  rm -rf "$APP.previous"
+else
+  rm -rf "$APP"; mv "$APP.previous" "$APP"
+fi
+hdiutil detach "$MNT" -quiet >/dev/null 2>&1
+open "$APP"
+"""
+
+
+def apply(update: Update, config_folder: Path) -> None:
+    """Download, verify and start installing. The running app is closed by the installer/helper."""
+    if not FROZEN:
+        raise UpdateError("Automatic updates work in the installed app (not when running from source)")
+    work = Path(tempfile.mkdtemp(prefix="tidydrop-update-"))
+    package = download(update, work)
+    (config_folder / MARKER).write_text(json.dumps({"from": __version__, "to": update.version}), encoding="utf-8")
+
+    if sys.platform == "win32":
+        subprocess.Popen([str(package), "--install", "--quiet"], cwd=str(work), creationflags=DETACHED | NO_WINDOW)
+        return  # the installer asks the running app to quit, replaces it and starts the new version
+
+    if sys.platform == "darwin":
+        bundle = Path(sys.executable).resolve().parents[2]
+        if bundle.suffix != ".app":
+            raise UpdateError("Can't find the TidyDrop app bundle to update")
+        mount = work / "mnt"
+        mount.mkdir()
+        subprocess.run(["hdiutil", "attach", str(package), "-nobrowse", "-quiet", "-mountpoint", str(mount)],
+                       check=True, capture_output=True, timeout=120)
+        new_app = mount / "TidyDrop.app"
+        if not new_app.is_dir():
+            raise UpdateError("The downloaded disk image has no TidyDrop.app")
+        if not os.access(bundle.parent, os.W_OK):
+            raise UpdateError(f"No permission to replace {bundle}")
+        helper = work / "swap.sh"
+        helper.write_text(_MAC_SWAP, encoding="utf-8")
+        subprocess.Popen(["/bin/sh", str(helper), str(bundle), str(new_app), str(mount)], start_new_session=True)
+        _ask_running_app_to_quit()
+        return
+
+    raise UpdateError("Automatic updates are available on Windows and macOS")
+
+
+def consume_marker(config_folder: Path) -> str | None:
+    """After an update: the version we were updated to (once), else None."""
+    path = config_folder / MARKER
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        return None
+    return data.get("to") if data.get("to") == __version__ else None
+
+
+class BackgroundUpdater:
+    """Checks now and then while the app runs."""
+
+    def __init__(self, config_folder: Path, settings: Callable[[], dict], notify: Callable[[str, str], None]):
+        self.folder = config_folder
+        self.settings = settings
+        self.notify = notify
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._announced: str | None = None
+
+    def start(self) -> None:
+        threading.Thread(target=self._loop, daemon=True, name="updates").start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        if self._stop.wait(FIRST_CHECK_AFTER):
+            return
+        while True:
+            self.check_now(user=False)
+            if self._stop.wait(CHECK_EVERY):
+                return
+
+    def check_now(self, user: bool) -> str:
+        """user=True when someone clicked 'Check for updates' (then always installs)."""
+        if not self._lock.acquire(blocking=False):
+            return "already checking"
+        try:
+            try:
+                update = check()
+            except Exception as exc:
+                log.info("Update check failed: %s", exc)
+                if user:
+                    self.notify("Couldn't check for updates", f"{exc}"[:200])
+                return "error"
+            if not update:
+                if user:
+                    self.notify(APP_NAME, f"You have the latest version (v{__version__}).")
+                return "latest"
+            if not FROZEN:
+                self.notify(f"{APP_NAME} v{update.version} is available", RELEASES_PAGE)
+                return "available"
+            if user or self.settings().get("auto_update", True):
+                self.notify(f"Updating {APP_NAME} to v{update.version}",
+                            "Downloading the update. TidyDrop restarts by itself in a moment.")
+                try:
+                    apply(update, self.folder)
+                except Exception as exc:
+                    log.warning("Update failed: %s", exc)
+                    self.notify("Update failed", f"{exc}\nDownload it from {RELEASES_PAGE}"[:250])
+                    return "error"
+                return "updating"
+            if self._announced != update.version:
+                self._announced = update.version
+                self.notify(f"{APP_NAME} v{update.version} is available",
+                            "Open the TidyDrop menu > Check for updates to install it.")
+            return "available"
+        finally:
+            self._lock.release()

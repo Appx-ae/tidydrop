@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, macos-15-intel]   # Windows, Apple Silicon Mac, Intel Mac
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,10 +38,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TidyDrop-${{ runner.os }}
+          name: TidyDrop-${{ matrix.os }}
           path: |
             dist/TidyDrop Setup.exe
             dist/TidyDrop.dmg
+            dist/TidyDrop-Intel.dmg
           if-no-files-found: error
 
   release:

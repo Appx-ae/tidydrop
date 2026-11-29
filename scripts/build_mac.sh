@@ -27,6 +27,7 @@ python -m PyInstaller --noconfirm --clean --windowed \
   --icon assets/icon.icns \
   --osx-bundle-identifier com.tidydrop.app \
   --hidden-import pystray._darwin \
+  --hidden-import webview.platforms.cocoa \
   run.pyw
 
 APP="dist/TidyDrop.app"
@@ -37,7 +38,8 @@ plutil -insert LSUIElement -bool true "$APP/Contents/Info.plist" 2>/dev/null \
 codesign --force --deep --sign - "$APP"
 
 # Standard Mac installer: a disk image with the app and an Applications shortcut to drag it onto.
-DMG="dist/TidyDrop.dmg"
+# Apple Silicon (M1 and later) -> TidyDrop.dmg, Intel Macs -> TidyDrop-Intel.dmg
+if [ "$(uname -m)" = "x86_64" ]; then DMG="dist/TidyDrop-Intel.dmg"; else DMG="dist/TidyDrop.dmg"; fi
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
