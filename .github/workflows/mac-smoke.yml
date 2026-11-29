@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install with the one-line installer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # shared build machines quickly use up GitHub's anonymous limit
         run: bash scripts/install-mac.sh
       - name: No "Open Anyway" needed?
         run: |

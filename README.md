@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/walidriachy/tidydrop/actions/workflows/build.yml/badge.svg)](https://github.com/walidriachy/tidydrop/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/walidriachy/tidydrop?label=download)](https://github.com/walidriachy/tidydrop/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue.svg)](LICENSE)
 ![macOS](https://img.shields.io/badge/Mac-macOS%2012%2B-black?logo=apple)
 ![Windows](https://img.shields.io/badge/PC-Windows%2010%2F11-0078D6?logo=windows)
 
@@ -202,4 +202,8 @@ Bug reports, new rule ideas, documentation fixes, and pull requests are welcome.
 
 ## License
 
-[MIT License](LICENSE) · Engineered in Dubai by [**Appx**](https://www.appx.ae) (a software division of Bodykits Aerodynamics LLC).
+**Free for personal and noncommercial use** under the [PolyForm Noncommercial License 1.0.0](LICENSE): use it, change it, and share it at no charge. Schools, charities and other noncommercial organizations may use it too. **Selling TidyDrop or using it commercially needs a commercial license**; contact [**Appx**](https://www.appx.ae).
+
+Releases up to and including v1.1.0 were published under the MIT License and remain available under it.
+
+Engineered in Dubai by [**Appx**](https://www.appx.ae) (a software division of Bodykits Aerodynamics LLC).

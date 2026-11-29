@@ -50,3 +50,7 @@ python -m tidydrop --settings
 | Settings & Activity UI (`--settings`) | `tidydrop/settings_ui.py` | Manual + UI smoke test |
 | Menu bar / System tray icon & menu | `tidydrop/tray.py`, `tidydrop/icons.py` | Manual |
 | Packaging scripts | `scripts/build_mac.sh`, `scripts/build_windows.ps1` | GitHub Actions `build.yml` |
+
+## Licensing of contributions
+
+TidyDrop is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE), and Appx also offers commercial licenses. By submitting a contribution, you agree that it may be distributed under both: the PolyForm Noncommercial License and Appx's commercial licenses. You keep the copyright in your contribution.

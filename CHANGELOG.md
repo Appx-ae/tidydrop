@@ -2,6 +2,15 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **License: PolyForm Noncommercial 1.0.0** (was MIT). Free for personal and other noncommercial
+  use; selling it or using it commercially requires a commercial license from Appx. Releases up to
+  and including v1.1.0 remain available under MIT.
+- One-line Mac installer still installs when GitHub's anonymous API limit is used up (it falls back
+  to the "latest release" download link).
+
 ## [1.1.0] - 2026-11-29
 
 ### Added

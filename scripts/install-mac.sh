@@ -20,20 +20,31 @@ MNT="$WORK/mnt"
 cleanup() { hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 
+# Release details (version + SHA-256) come from GitHub's API, which allows 60 anonymous
+# lookups per hour per network. If that's used up, install anyway from the "latest" link.
 API="https://api.github.com/repos/$REPO/releases/latest"
-INFO="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$API")"
-TAG="$(printf '%s' "$INFO" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null \
-      || printf '%s' "$INFO" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/')"
+AUTH=()
+if [ -n "${GITHUB_TOKEN:-}" ]; then AUTH=(-H "Authorization: Bearer $GITHUB_TOKEN"); fi
+INFO="$(curl -fsSL ${AUTH[@]+"${AUTH[@]}"} -H 'Accept: application/vnd.github+json' "$API" 2>/dev/null || true)"
+TAG="$(printf '%s' "$INFO" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)"
 DIGEST="$(printf '%s' "$INFO" | /usr/bin/python3 -c "import json,sys; d=json.load(sys.stdin); print(next((a.get('digest') or '' for a in d['assets'] if a['name']=='$ASSET'),''))" 2>/dev/null || true)"
 
+if [ -n "$TAG" ]; then
+  URL="https://github.com/$REPO/releases/download/$TAG/$ASSET"
+else
+  TAG="latest"
+  URL="https://github.com/$REPO/releases/latest/download/$ASSET"
+fi
 echo "Downloading $ASSET ($TAG)..."
-curl -fL --progress-bar -o "$WORK/$ASSET" "https://github.com/$REPO/releases/download/$TAG/$ASSET"
+curl -fL --progress-bar -o "$WORK/$ASSET" "$URL"
 
 if [ -n "$DIGEST" ]; then
   WANT="${DIGEST#sha256:}"
   HAVE="$(shasum -a 256 "$WORK/$ASSET" | cut -d' ' -f1)"
   if [ "$WANT" != "$HAVE" ]; then echo "Download failed its SHA-256 check - not installing."; exit 1; fi
   echo "SHA-256 verified."
+else
+  echo "(GitHub's release details weren't available right now, so the SHA-256 check was skipped; the file came over HTTPS from GitHub.)"
 fi
 
 mkdir -p "$MNT"
@@ -53,4 +64,4 @@ fi
 
 echo "Opening TidyDrop - look for its icon in the menu bar (top right)."
 open "$DEST"
-echo "Done. TidyDrop $TAG is installed and will keep itself up to date."
+echo "Done. TidyDrop ($TAG) is installed and will keep itself up to date."
