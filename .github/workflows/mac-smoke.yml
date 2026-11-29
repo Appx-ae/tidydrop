@@ -1,0 +1,73 @@
+# Installs a released TidyDrop.dmg on GitHub's Macs exactly like a user would
+# (downloaded from the internet, dragged to Applications, double-clicked)
+# and reports whether macOS lets it run and whether the app starts.
+name: Mac install check
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to check
+        default: v1.0.0
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]   # Apple Silicon and Intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APP: /Applications/TidyDrop.app
+    steps:
+      - name: This Mac
+        run: |
+          echo "CPU: $(uname -m)"; sw_vers
+
+      - name: Download and install the .dmg
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" --pattern TidyDrop.dmg --dir .
+          hdiutil attach TidyDrop.dmg -nobrowse -mountpoint /Volumes/TidyDrop
+          ls -la /Volumes/TidyDrop
+          cp -R /Volumes/TidyDrop/TidyDrop.app /Applications/
+          hdiutil detach /Volumes/TidyDrop
+
+      - name: Is it built for this Mac?
+        run: |
+          file "$APP/Contents/MacOS/TidyDrop"
+          lipo -archs "$APP/Contents/MacOS/TidyDrop" || true
+
+      - name: Signature and Gatekeeper (as if downloaded in a browser)
+        run: |
+          codesign -dv --verbose=2 "$APP" 2>&1 || true
+          echo "--- signature valid? ---"
+          codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 && echo "SIGNATURE OK" || echo "SIGNATURE BROKEN"
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$APP"
+          echo "--- Gatekeeper ---"
+          spctl --assess --type execute -vv "$APP" 2>&1 || true
+          xattr -d com.apple.quarantine "$APP"
+          plutil -p "$APP/Contents/Info.plist" | grep -E 'LSUIElement|CFBundleIdentifier|LSMinimumSystemVersion' || true
+
+      - name: Run from the command line
+        run: |
+          mkdir -p /tmp/td/Downloads
+          "$APP/Contents/MacOS/TidyDrop" --version 2>&1 || echo "EXIT CODE $?"
+          printf 'watch_folder: /tmp/td/Downloads\n' > /tmp/td/settings.yaml
+          "$APP/Contents/MacOS/TidyDrop" --once --dry-run --config-dir /tmp/td 2>&1 | tail -20 || true
+
+      - name: Double-click it (open) and see what happens
+        run: |
+          open "$APP"
+          sleep 25
+          echo "--- running processes ---"
+          pgrep -fl TidyDrop || echo "TIDYDROP IS NOT RUNNING"
+          pgrep -fl osascript || echo "(no osascript dialog open)"
+          echo "--- app log ---"
+          cat "$HOME/Library/Application Support/TidyDrop/organizer.log" 2>/dev/null || echo "NO LOG FILE"
+          echo "--- crash reports ---"
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i tidy || echo "(none)"
+          for f in ~/Library/Logs/DiagnosticReports/*TidyDrop*; do [ -f "$f" ] && head -60 "$f"; done
+          echo "--- system log ---"
+          log show --last 2m --style compact --predicate 'process CONTAINS "TidyDrop" OR eventMessage CONTAINS "TidyDrop"' 2>/dev/null | tail -40 || true
