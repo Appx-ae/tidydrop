@@ -65,11 +65,9 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
         notify(APP_NAME, "Preview mode on - files will NOT be moved. See Settings > Activity log."
                if settings["dry_run"] else "Preview mode off - files are organized again.")
 
-    def organize_now(_icon, _item) -> None:
-        def work() -> None:
-            messages = org.organize_existing()
-            notify(APP_NAME, f"Organized {len(messages)} file(s)." if messages else "Nothing to organize.")
-        threading.Thread(target=work, daemon=True).start()
+    def open_cleanup(_icon=None, _item=None) -> None:
+        # Preview first, then the user decides (never a blind bulk move).
+        launch_self("--settings", "--config-dir", str(config_folder), "--tab", "cleanup")
 
     def undo_last(_icon, _item) -> None:
         notify("Undo", org.undo())
@@ -106,7 +104,7 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
         Item(lambda _item: f"Watching: {org.cfg.watch_folder}", None, enabled=False),
         Menu.SEPARATOR,
         Item("Settings and activity log...", open_settings, default=True),
-        Item("Organize files already in Downloads", organize_now),
+        Item("Clean up my Downloads...", open_cleanup),
         Item("Undo last action", undo_last),
         Item("Open Downloads", open_downloads),
         Item("Edit rules...", edit_rules),
@@ -132,6 +130,13 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
             notify(f"{APP_NAME} updated to v{updated_to}", "Everything is set up as before. See what's new on GitHub.")
         elif first_run:
             where = "menu bar" if sys.platform == "darwin" else "icon by the clock"
-            notify(APP_NAME, f"Running. New downloads will be sorted automatically. Click the {where} for options.")
+            loose = len(org.loose_files())
+            if loose >= 10:
+                # A messy folder already: offer the guided cleanup (preview first, nothing moves yet).
+                notify(f"{loose} files are already in your Downloads",
+                       "TidyDrop opened a preview of how it would sort them. Nothing moves until you say so.")
+                open_cleanup()
+            else:
+                notify(APP_NAME, f"Running. New downloads will be sorted automatically. Click the {where} for options.")
 
     icon.run(setup=setup)

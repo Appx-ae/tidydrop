@@ -44,6 +44,8 @@ def _setup_logging(folder: Path, verbose: bool) -> None:
 def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="tidydrop", description=f"{APP_NAME} - keeps Downloads tidy.")
     parser.add_argument("--settings", action="store_true", help="open the Settings window")
+    parser.add_argument("--tab", choices=["activity", "cleanup", "general", "ai"],
+                        help="with --settings: the page to open on")
     parser.add_argument("--once", action="store_true", help="organize files already in Downloads, then exit")
     parser.add_argument("--dry-run", action="store_true", help="with --once: only show what would happen")
     parser.add_argument("--no-tray", action="store_true", help="run without a tray icon (Ctrl+C to stop)")
@@ -155,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.settings:
         from .settings_ui import run_settings
 
-        run_settings(folder)
+        run_settings(folder, args.tab)
         return 0
 
     problem = None

@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 DUPLICATE_CHOICES = {"trash": f"Move exact copies to the {TRASH_NAME}", "keep": "Keep copies (rename them)"}
 
 
-def run_settings(folder: Path | None = None) -> None:
+def run_settings(folder: Path | None = None, tab: str | None = None) -> None:
     """Open Settings: the modern web-view window, or the classic window if no web view is available."""
     folder = folder or app_data_dir()
     try:
@@ -30,7 +30,7 @@ def run_settings(folder: Path | None = None) -> None:
         log.info("Modern Settings window unavailable (%s) - using the classic one", exc)
         _run_tk_settings(folder)
         return
-    if not run_web_settings(folder):
+    if not run_web_settings(folder, tab):
         _run_tk_settings(folder)
 
 

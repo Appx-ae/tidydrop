@@ -71,6 +71,7 @@ IMG_4821.HEIC                               ├── Transfers/
 | 🧠 **Optional local AI (Ollama)** | Sends unclear filenames like `scan0001.pdf` to a local model on `127.0.0.1:11434` (`2026-11-20 Adobe Creative Cloud Invoice.pdf`). Zero cloud egress |
 | 📦 **Safe auto-unzip** | Extracts `.zip` and `.tar.gz` safely with zip-slip & zip-bomb guards, sends the archive to Trash, and preserves the OS internet warning mark on extracted files |
 | 🧹 **Clutter & duplicate cleanup** | Moves exact SHA-256 duplicate copies (`file (1).pdf`) and installers older than 14 days (`.exe .msi .dmg .pkg`, configurable) safely to Trash |
+| ✨ **Clean up an already-messy folder** | **Clean up my Downloads** scans what's already there and shows a full before → after preview (new names, folders, duplicates, archives, old installers). Untick anything, click Clean up, and undo the whole cleanup in one click |
 | ↩️ **Full Activity Log & Undo** | Every action is recorded in `activity.jsonl` and reversible with one click from the tray menu, Settings window, or CLI (`--undo`) |
 | 👁️ **Preview mode (Dry run)** | Test rules safely without moving a single file — preview every planned rename and destination right inside the Activity log |
 | 🛡️ **Trash-only safety** | Uses OS Trash / Recycle Bin (`Send2Trash`) exclusively. TidyDrop never permanently erases files |

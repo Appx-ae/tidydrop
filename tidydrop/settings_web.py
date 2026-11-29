@@ -67,6 +67,8 @@ class SettingsApi:
         self._journal = Journal(folder / "activity.jsonl")
         self._state = State(folder / "state.json")
         self._window = None
+        self._progress = {"phase": "idle", "done": 0, "total": 0}
+        self._initial_tab: str | None = None
 
     # ------------------------------------------------------------ reading
     def _settings(self) -> tuple[dict, str | None]:
@@ -98,6 +100,8 @@ class SettingsApi:
             "autostartSupported": autostart.is_supported(),
             "autostartEnabled": autostart.is_enabled(),
             "activity": self.get_activity(),
+            "initialTab": self._initial_tab,
+            "lastCleanup": self.last_cleanup(),
         }
 
     def get_activity(self, limit: int = 300) -> list[dict]:
@@ -234,6 +238,57 @@ class SettingsApi:
                               settings.get("date_format") or "%Y-%m-%d", title)
         return {"ok": True, "title": title, "name": name, "ms": ms}
 
+    # ------------------------------------------------------------ "Clean up my Downloads"
+    def cleanup_progress(self) -> dict:
+        return dict(self._progress)
+
+    def _set_progress(self, phase: str, done: int, total: int) -> None:
+        self._progress = {"phase": phase, "done": done, "total": total}
+
+    def scan_downloads(self) -> dict:
+        """Preview: what would happen to every loose file. Moves nothing."""
+        try:
+            org = self._organizer()
+        except ConfigError as exc:
+            return {"ok": False, "error": f"Fix rules.yaml first: {exc}"}
+        self._set_progress("indexing", 0, 0)
+        org.dupes.build()
+        plan = org.plan_existing(lambda d, t: self._set_progress("scanning", d, t))
+        self._set_progress("idle", 0, 0)
+        settings, _ = self._settings()
+        watch, _root = self._roots(settings)
+        return {"ok": True, "items": plan, "folder": _home_short(watch),
+                "aiNote": bool((settings.get("ai") or {}).get("enabled"))}
+
+    def apply_cleanup(self, paths: list) -> dict:
+        try:
+            org = self._organizer()
+        except ConfigError as exc:
+            return {"ok": False, "error": f"Fix rules.yaml first: {exc}"}
+        org.dupes.build()
+        self._set_progress("cleaning", 0, len(paths))
+        summary = org.cleanup_existing([str(p) for p in paths],
+                                       lambda d, t: self._set_progress("cleaning", d, t))
+        self._set_progress("idle", 0, 0)
+        return {"ok": True, **summary}
+
+    def undo_cleanup(self, batch: str) -> dict:
+        try:
+            return {"ok": True, "message": self._organizer().undo_batch(batch)}
+        except ConfigError as exc:
+            return {"ok": False, "message": f"Fix rules.yaml first: {exc}"}
+
+    def last_cleanup(self) -> dict | None:
+        """The most recent cleanup that can still be undone (for the Undo button)."""
+        batches: dict[str, dict] = {}
+        for action in self._journal.actions():
+            batch = action.get("batch")
+            if batch and not action.get("undone"):
+                info = batches.setdefault(batch, {"batch": batch, "count": 0, "ts": action.get("ts", 0)})
+                info["count"] += 1
+                info["ts"] = max(info["ts"], action.get("ts", 0))
+        return max(batches.values(), key=lambda b: b["ts"]) if batches else None
+
     # ------------------------------------------------------------ updates
     def check_updates(self) -> dict:
         from . import updater
@@ -306,7 +361,7 @@ class SettingsApi:
         open_in_system(self._folder)
 
 
-def run_web_settings(folder: Path) -> bool:
+def run_web_settings(folder: Path, tab: str | None = None) -> bool:
     """Show the window. Returns False if the system web view can't be used."""
     try:
         import webview
@@ -315,6 +370,7 @@ def run_web_settings(folder: Path) -> bool:
         return False
 
     api = SettingsApi(folder)
+    api._initial_tab = tab if tab in ("activity", "cleanup", "general", "ai") else None
     try:
         window = webview.create_window(
             f"{APP_NAME} Settings", html=PAGE, js_api=api,
@@ -506,6 +562,28 @@ select.input option{background:#0b101e;color:var(--text)}
 .loading i{width:6px;height:6px;border-radius:50%;background:var(--teal);animation:blink 1s infinite}
 .loading i:nth-child(2){animation-delay:.15s}.loading i:nth-child(3){animation-delay:.3s}
 @keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
+/* ---------- clean up ---------- */
+.bar-track{height:6px;border-radius:6px;background:#0a1020;border:1px solid var(--line);margin-top:12px;overflow:hidden}
+.bar-fill{height:100%;width:0;background:linear-gradient(90deg,#2ed3b7,#72ceff);transition:width .25s ease}
+.stats{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px}
+.stat{display:inline-flex;align-items:center;gap:8px;padding:5px 11px;border-radius:999px;border:1px solid var(--line2);
+  background:#0a1020;font-size:12px;color:var(--soft)}
+.stat b{font:600 12px var(--mono);color:#fff}
+.stat.teal{border-color:rgba(46,211,183,.35)} .stat.teal b{color:var(--teal)}
+.stat.amber{border-color:rgba(245,166,35,.35)} .stat.amber b{color:var(--amber)}
+.stat.cyan b{color:var(--cyan)}
+.cu-tools{display:flex;align-items:center;gap:10px;margin:4px 0 10px}
+.cu-list{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow-y:auto;overflow-x:hidden;padding-right:4px}
+.cu-list::-webkit-scrollbar,.content::-webkit-scrollbar{width:10px;background:transparent}
+.cu-list::-webkit-scrollbar-thumb{background:rgba(185,206,245,.14);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+.cu-row{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;
+  border:1px solid var(--line);background:rgba(9,13,25,.7)}
+.cu-row.off{opacity:.45}
+.cu-row input{width:16px;height:16px;accent-color:#2ed3b7;cursor:pointer;margin:0}
+.cu-row .names{min-width:0}
+.cu-row .meta{margin-top:3px}
+.cu-done{display:flex;align-items:center;gap:14px}
+.cu-done .big{font-size:15px;font-weight:600}
 /* ---------- toast ---------- */
 .toast{position:fixed;right:20px;bottom:20px;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:10px;
   font-size:13px;background:#0b1424;border:1px solid rgba(46,211,183,.45);color:#d9fff7;box-shadow:0 10px 30px rgba(0,0,0,.45);
@@ -531,6 +609,7 @@ select.input option{background:#0b101e;color:var(--text)}
   <symbol id="i-reveal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1"/><path d="M3.5 8v9a2 2 0 0 0 2 2h6"/><path d="M15 15h6m0 0-2.5-2.5M21 15l-2.5 2.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M12 3 5 6v5.5c0 4.3 3 7.7 7 9.5 4-1.8 7-5.2 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10" stroke-linecap="round"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M12 3.5 13.9 9 19.5 11 13.9 13 12 18.5 10.1 13 4.5 11 10.1 9z"/><path d="M18.5 3v3M17 4.5h3M5.5 17v3M4 18.5h3" stroke-linecap="round"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M8 5.5v13l10-6.5z"/></symbol>
 </svg>
 
@@ -542,6 +621,7 @@ select.input option{background:#0b101e;color:var(--text)}
     </div>
     <nav class="nav">
       <button data-tab="activity" class="on"><svg width="17" height="17"><use href="#i-list"/></svg>Activity log<span class="count" id="count">0</span></button>
+      <button data-tab="cleanup"><svg width="17" height="17"><use href="#i-sparkle"/></svg>Clean up</button>
       <button data-tab="general"><svg width="17" height="17"><use href="#i-sliders"/></svg>General</button>
       <button data-tab="ai"><svg width="17" height="17"><use href="#i-chip"/></svg>AI renaming<span class="tag">LOCAL</span></button>
     </nav>
@@ -570,6 +650,28 @@ select.input option{background:#0b101e;color:var(--text)}
           <button class="btn small" id="undoLastBtn"><svg width="14" height="14"><use href="#i-undo"/></svg>Undo Last</button>
         </div>
         <div class="list" id="list"></div>
+      </section>
+
+      <!-- ================= Clean up ================= -->
+      <section class="page" id="p-cleanup">
+        <div class="head"><div><h1>Clean up my Downloads</h1>
+          <p class="sub">Sort the files that were already there before TidyDrop. You see a preview first: nothing moves until you click Clean up.</p></div></div>
+        <div class="card">
+          <div class="ai-head">
+            <div class="ic"><svg width="22" height="22"><use href="#i-sparkle"/></svg></div>
+            <div style="flex:1"><h2 style="font-size:15px">Scan <span class="mono" id="cuFolder" style="color:var(--cyan)">~/Downloads</span></h2>
+              <div class="small">PREVIEW FIRST · TRASH-ONLY · UNDO THE WHOLE CLEANUP</div></div>
+            <button class="btn primary" id="cuScan"><svg width="15" height="15"><use href="#i-sparkle"/></svg>Scan Downloads</button>
+          </div>
+          <div id="cuUndoBox"></div>
+        </div>
+        <div class="card" id="cuBusy" style="display:none">
+          <div style="display:flex;align-items:center;gap:10px"><span class="loading"><i></i><i></i><i></i></span>
+            <span id="cuBusyText" style="color:var(--soft)">Scanning...</span><span class="grow"></span>
+            <span class="mono" id="cuBusyCount" style="color:var(--muted);font-size:12px"></span></div>
+          <div class="bar-track"><div class="bar-fill" id="cuBar"></div></div>
+        </div>
+        <div id="cuOut"></div>
       </section>
 
       <!-- ================= General ================= -->
@@ -813,6 +915,108 @@ async function save(){
 $("#saveBtn").onclick = save;
 document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s"){ e.preventDefault(); save(); } });
 
+/* ---------- clean up ---------- */
+let cuItems = [], cuPoll = null;
+const KIND = {move:["sort",""], duplicate:["duplicate","dup"], unzip:["safe unzip","zip"], installer:["installer","exp"]};
+const fmtSize = b => b >= 1073741824 ? (b/1073741824).toFixed(1)+" GB" : b >= 1048576 ? (b/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(b/1024))+" KB";
+function setCleanupBusy(on, text){
+  $("#cuBusy").style.display = on ? "block" : "none"; $("#cuBusyText").textContent = text || "";
+  $("#cuScan").toggleAttribute("disabled", on);
+  clearInterval(cuPoll);
+  if (on) cuPoll = setInterval(async () => {
+    const p = await api("cleanup_progress");
+    if (p.total){ $("#cuBar").style.width = (100*p.done/p.total).toFixed(1)+"%"; $("#cuBusyCount").textContent = p.done + " / " + p.total; }
+    else { $("#cuBar").style.width = "6%"; $("#cuBusyCount").textContent = ""; }
+  }, 300);
+  else { $("#cuBar").style.width = "0"; $("#cuBusyCount").textContent = ""; }
+}
+function renderUndoBox(last){
+  const box = $("#cuUndoBox");
+  if (!last){ box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="row" style="border-top:1px solid var(--line);margin-top:14px">
+    <div class="txt"><div>Last cleanup: ${last.count} item(s), ${esc(ago(last.ts))}</div><small>Puts every file back where it was.</small></div>
+    <button class="btn small" id="cuUndoLast"><svg width="14" height="14"><use href="#i-undo"/></svg>Undo entire cleanup</button></div>`;
+  $("#cuUndoLast").onclick = () => undoCleanup(last.batch);
+}
+async function undoCleanup(batch){
+  const r = await api("undo_cleanup", batch); toast(r.message, !r.ok);
+  const st = await api("get_state"); renderUndoBox(st.lastCleanup); renderActivity(st.activity); $("#cuOut").innerHTML = "";
+}
+function cuChecked(){ return cuItems.filter(i => i.on); }
+function cuSummary(){
+  const on = cuChecked(), btn = $("#cuApply");
+  if (btn){ btn.toggleAttribute("disabled", !on.length); $("#cuApplyText").textContent = on.length ? `Clean up ${on.length} file${on.length>1?"s":""}` : "Nothing selected"; }
+}
+function renderPlan(r){
+  cuItems = r.items.map(i => ({...i, on: true}));
+  const out = $("#cuOut");
+  if (!cuItems.length){
+    out.innerHTML = `<div class="card empty"><div class="ic"><svg width="26" height="26"><use href="#i-check"/></svg></div>
+      <h3>Already tidy</h3><p>There are no loose files in ${esc(r.folder)}. New downloads are sorted automatically.</p></div>`;
+    return;
+  }
+  const by = {}; let size = 0;
+  cuItems.forEach(i => { size += i.size; const k = i.kind === "duplicate" ? "dup" : i.folder.split("/")[0]; by[k] = (by[k]||0) + 1; });
+  const dups = cuItems.filter(i => i.kind === "duplicate").length, zips = cuItems.filter(i => i.kind === "unzip").length,
+        inst = cuItems.filter(i => i.kind === "installer").length;
+  const folders = Object.entries(by).filter(([k]) => k !== "dup").sort((a,b) => b[1]-a[1]);
+  const shown = cuItems.slice(0, 600);
+  out.innerHTML = `<div class="card">
+    <h2>${cuItems.length} loose file${cuItems.length>1?"s":""} · ${fmtSize(size)}</h2>
+    <p class="hint">Here is what would happen. Untick anything you want to leave where it is.${r.aiNote ? " Names are shown without AI; with AI renaming on, documents may get even better names." : ""}</p>
+    <div class="stats">
+      ${folders.map(([k,n]) => `<span class="stat cyan">${esc(k)} <b>${n}</b></span>`).join("")}
+      ${dups ? `<span class="stat amber">Duplicates to ${esc(S.trashName)} <b>${dups}</b></span>` : ""}
+      ${zips ? `<span class="stat teal">Archives to unzip <b>${zips}</b></span>` : ""}
+      ${inst ? `<span class="stat">Old installers <b>${inst}</b></span>` : ""}
+    </div>
+    <div class="cu-tools"><button class="btn small" id="cuAll">Select all</button><button class="btn small" id="cuNone">Select none</button>
+      <span class="grow"></span>
+      <button class="btn primary" id="cuApply"><svg width="15" height="15"><use href="#i-sparkle"/></svg><span id="cuApplyText">Clean up</span></button></div>
+    <div class="cu-list">${shown.map((i, n) => {
+      const [label, cls] = KIND[i.kind] || [i.kind, ""];
+      const renamed = i.newName !== i.file;
+      return `<label class="cu-row" data-n="${n}"><input type="checkbox" checked>
+        <div><div class="names"><span class="${renamed || i.kind === "duplicate" ? "old" : "new"}" title="${esc(i.file)}">${esc(i.file)}</span>
+          ${i.kind === "duplicate" ? "" : (renamed ? `<svg class="arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg><span class="new" title="${esc(i.newName)}">${esc(i.newName)}</span>` : "")}</div>
+          <div class="meta"><span class="path">${esc(i.folder)}</span><span class="badge ${cls}">${esc(label)}</span>
+            ${i.note ? `<span>${esc(i.note)}</span>` : ""}<span>${fmtSize(i.size)}</span></div></div>
+        <span></span></label>`; }).join("")}
+      ${cuItems.length > shown.length ? `<p class="hint" style="text-align:center">and ${cuItems.length - shown.length} more (all included)</p>` : ""}
+    </div></div>`;
+  $$(".cu-row input").forEach(cb => cb.onchange = () => {
+    const row = cb.closest(".cu-row"); cuItems[+row.dataset.n].on = cb.checked; row.classList.toggle("off", !cb.checked); cuSummary(); });
+  $("#cuAll").onclick = () => { cuItems.forEach(i => i.on = true); $$(".cu-row").forEach(r => { r.classList.remove("off"); r.querySelector("input").checked = true; }); cuSummary(); };
+  $("#cuNone").onclick = () => { cuItems.forEach(i => i.on = false); $$(".cu-row").forEach(r => { r.classList.add("off"); r.querySelector("input").checked = false; }); cuSummary(); };
+  $("#cuApply").onclick = applyCleanup;
+  cuSummary();
+}
+$("#cuScan").onclick = async () => {
+  $("#cuOut").innerHTML = ""; setCleanupBusy(true, "Reading your Downloads folder (nothing is moved yet)...");
+  try { const r = await api("scan_downloads"); if (!r.ok){ toast(r.error, true); return; } $("#cuFolder").textContent = r.folder; renderPlan(r); }
+  finally { setCleanupBusy(false); }
+};
+async function applyCleanup(){
+  const paths = cuChecked().map(i => i.path); if (!paths.length) return;
+  $("#cuOut").innerHTML = ""; setCleanupBusy(true, "Cleaning up...");
+  let r;
+  try { r = await api("apply_cleanup", paths); } finally { setCleanupBusy(false); }
+  if (!r.ok){ toast(r.error, true); return; }
+  const parts = [];
+  if (r.duplicates) parts.push(`${r.duplicates} duplicate${r.duplicates>1?"s":""} moved to the ${esc(S.trashName)}`);
+  if (r.unzipped) parts.push(`${r.unzipped} archive${r.unzipped>1?"s":""} unzipped`);
+  if (r.skipped) parts.push(`${r.skipped} left alone`);
+  $("#cuOut").innerHTML = `<div class="card"><div class="cu-done">
+      <div class="ic" style="width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:var(--teal);border:1px solid rgba(46,211,183,.3)"><svg width="22" height="22"><use href="#i-check"/></svg></div>
+      <div style="flex:1"><div class="big">Cleaned up ${r.sorted} file${r.sorted===1?"":"s"}</div>
+        <div class="hint" style="margin:2px 0 0">${parts.join(" · ") || "Everything is in its folder now."}</div></div>
+      <button class="btn" id="cuUndoNow"><svg width="15" height="15"><use href="#i-undo"/></svg>Undo entire cleanup</button></div>
+    ${r.errors ? `<div class="callout warn"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${r.errors} file(s) could not be moved (open in another app?):<br>${r.errorList.map(esc).join("<br>")}</div></div>` : ""}
+  </div>`;
+  $("#cuUndoNow").onclick = () => undoCleanup(r.batch);
+  const st = await api("get_state"); renderUndoBox(st.lastCleanup); renderActivity(st.activity);
+}
+
 /* ---------- updates ---------- */
 let updAvailable = null;
 $("#updBtn").onclick = async () => {
@@ -870,6 +1074,8 @@ $("#testAi").onclick = async () => {
   S = await api("get_state");
   $("#ver").textContent = "v" + S.version;
   fill(S); saved = snapshot(); changed(); renderActivity(S.activity);
+  $("#cuFolder").textContent = S.watchDisplay; renderUndoBox(S.lastCleanup);
+  if (S.initialTab) show(S.initialTab);
   if (S.settingsProblem) toast("settings.yaml has a mistake, showing defaults: " + S.settingsProblem, true);
   setInterval(async () => { if (!document.hidden) renderActivity(await api("get_activity")); }, 8000);
 })();

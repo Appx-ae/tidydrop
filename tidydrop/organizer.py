@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import tarfile
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Callable
@@ -40,6 +42,7 @@ class Organizer:
         self.state = state
         self.notifier = notifier
         self.lock = threading.RLock()
+        self._batch: str | None = None  # set while a 'Clean up my Downloads' run is in progress
         self.dupes = self._make_dupes(cfg)
 
     # ----------------------------------------------------------- setup
@@ -142,7 +145,7 @@ class Organizer:
                                              f"Duplicate: {path.name}",
                                              f"Same file already in {where}\nWould move it to the {TRASH_NAME}")
                     send_to_trash(path)
-                    self.journal.add({
+                    self._record({
                         "file": path.name, "rule": "Duplicate",
                         "summary": f"Copy of {where} - moved to {TRASH_NAME}",
                         "ops": [{"op": "trash", "path": str(path)}],
@@ -190,7 +193,7 @@ class Organizer:
             }
             if decision.expire_days:
                 action["expire_at"] = time.time() + decision.expire_days * 86400
-            self.journal.add(action)
+            self._record(action)
             return self._done(f"'{path.name}' -> {self._rel(target)}", quiet,
                               f"{'Renamed and sorted' if renamed else 'Sorted'}: {path.name}", "\n".join(lines))
 
@@ -216,7 +219,7 @@ class Organizer:
             shutil.move(str(path), str(target))
             ops.append({"op": "move", "src": str(path), "dst": str(target)})
             kept = f"zip kept in {self._rel(dest_dir)}"
-        self.journal.add({
+        self._record({
             "file": path.name, "rule": "Unzipped",
             "summary": f"Unzipped -> {self._rel(out)} ({kept})", "ops": ops,
         })
@@ -246,6 +249,141 @@ class Organizer:
             if message:
                 messages.append(message)
         return messages
+
+    # ----------------------------------------------------------- "Clean up my Downloads"
+    def _record(self, action: dict) -> dict:
+        if self._batch:
+            action["batch"] = self._batch
+        return self.journal.add(action)
+
+    @staticmethod
+    def _originals_first(path: Path) -> tuple:
+        """Sort key: 'report.txt' before 'report (1).txt' / 'report - Copy.txt', so originals are kept."""
+        stem = path.stem
+        looks_like_copy = bool(re.search(r"(\(\d{1,3}\)|\[\d{1,3}\]|\bcopy\b)\s*$", stem, re.I))
+        return (looks_like_copy, path.name.lower())
+
+    def loose_files(self) -> list[Path]:
+        """Files lying directly in the watched folder that TidyDrop would handle."""
+        try:
+            entries = sorted(self.cfg.watch_folder.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return []
+        return [p for p in entries if self.is_candidate(p) and not self.has_pending_sibling(p)]
+
+    def plan_existing(self, progress: Callable[[int, int], None] | None = None) -> list[dict]:
+        """What 'Clean up' would do with every loose file - without touching anything.
+        Names are shown without AI (the AI may still improve document names when applied)."""
+        files = sorted(self.loose_files(), key=self._originals_first)  # same order the cleanup uses
+        settings = self.cfg.settings
+        trash_dupes = settings.get("duplicates", "trash") == "trash"
+
+        # exact copies among the loose files themselves (the first one by name is kept)
+        copy_of: dict[str, str] = {}
+        if trash_dupes:
+            by_size: dict[int, list[Path]] = {}
+            for path in files:
+                try:
+                    by_size.setdefault(path.stat().st_size, []).append(path)
+                except OSError:
+                    pass
+            for size, group in by_size.items():
+                if len(group) < 2 or size == 0 or size > self.dupes.max_bytes:
+                    continue
+                seen: dict[str, Path] = {}
+                for path in group:
+                    try:
+                        digest = self.dupes._hash(path)
+                    except OSError:
+                        continue
+                    if digest in seen:
+                        copy_of[str(path)] = seen[digest].name
+                    else:
+                        seen[digest] = path
+
+        plan = []
+        for index, path in enumerate(files, 1):
+            if progress:
+                progress(index, len(files))
+            try:
+                info = gather(path, self.cfg)
+            except OSError:
+                continue
+            decision = decide(info, self.cfg)
+            dest_dir = self.cfg.organize_root / decision.dest
+            item = {"path": str(path), "file": path.name, "size": info.size, "rule": decision.rule or "",
+                    "category": info.category, "folder": self._folder_label(dest_dir), "newName": path.name,
+                    "kind": "move", "note": ""}
+            original = self.dupes.find(path, info.size) if trash_dupes else None
+            if original is not None or str(path) in copy_of:
+                item.update(kind="duplicate", folder=TRASH_NAME,
+                            note=f"Same as {self._rel(original) if original else copy_of[str(path)]}")
+            elif settings.get("auto_extract", True) and can_extract(path):
+                folder_name = sanitize_component(clean_title(info.stem)) or "Extracted"
+                item.update(kind="unzip", newName=folder_name + "/", folder=self._folder_label(dest_dir))
+            else:
+                if decision.rename:
+                    item["newName"] = build_filename(info, decision.template,
+                                                     settings.get("date_format") or "%Y-%m-%d", None)
+                else:
+                    item["newName"] = sanitize_filename(path.name)
+                if decision.expire_days:
+                    item.update(kind="installer", note=f"To the {TRASH_NAME} in {decision.expire_days} days")
+            plan.append(item)
+        return plan
+
+    def cleanup_existing(self, paths: list[str], progress: Callable[[int, int], None] | None = None) -> dict:
+        """Organize the chosen loose files as one batch that can be undone in one go."""
+        batch = uuid.uuid4().hex[:10]
+        counts = {"sorted": 0, "skipped": 0, "errors": 0}
+        errors: list[str] = []
+        ordered = sorted((Path(p) for p in paths), key=self._originals_first)
+        with self.lock:
+            self._batch = batch
+            try:
+                for index, path in enumerate(ordered, 1):
+                    if progress:
+                        progress(index, len(ordered))
+                    try:
+                        result = self.process(path, quiet=True)
+                    except Exception as exc:  # locked, vanished, permissions...
+                        counts["errors"] += 1
+                        errors.append(f"{path.name}: {exc}")
+                        continue
+                    counts["sorted" if result else "skipped"] += 1
+            finally:
+                self._batch = None
+        actions = [a for a in self.journal.actions() if a.get("batch") == batch]
+        summary = {
+            "batch": batch, **counts, "errorList": errors[:20],
+            "duplicates": sum(1 for a in actions if a.get("rule") == "Duplicate"),
+            "unzipped": sum(1 for a in actions if a.get("rule") == "Unzipped"),
+        }
+        if counts["sorted"]:
+            extra = []
+            if summary["duplicates"]:
+                extra.append(f"{summary['duplicates']} duplicate(s) to the {TRASH_NAME}")
+            if summary["unzipped"]:
+                extra.append(f"{summary['unzipped']} archive(s) unzipped")
+            self.notify(f"Cleaned up {counts['sorted']} file(s)",
+                        ("; ".join(extra) + "\n" if extra else "") + "Undo the whole cleanup any time in Settings.")
+        log.info("Cleanup %s: %s", batch, summary)
+        return summary
+
+    def undo_batch(self, batch: str) -> str:
+        """Undo every action of one cleanup, newest first."""
+        with self.lock:
+            ids = [a["id"] for a in self.journal.actions()
+                   if a.get("batch") == batch and not a.get("undone") and a.get("ops")]
+            restored, notes = 0, set()
+            for action_id in reversed(ids):
+                message = self.undo(action_id)
+                restored += 1
+                if TRASH_NAME in message:
+                    notes.add(f"Duplicates and zips are in the {TRASH_NAME} if you want them back.")
+        if not ids:
+            return "Nothing to undo for this cleanup."
+        return f"Put back {restored} item(s). " + " ".join(sorted(notes))
 
     def sweep_expired(self) -> list[str]:
         """Send files whose time limit has passed (e.g. old installers) to the bin."""

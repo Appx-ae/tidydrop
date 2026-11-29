@@ -2,6 +2,20 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [1.1.0] - 2026-11-29
+
+### Added
+- **Clean up my Downloads**: for folders that were already messy before TidyDrop. Scan shows a
+  preview of what would happen to every loose file (new name, folder, duplicates, archives to unzip,
+  old installers) with a summary by folder; nothing moves until you click **Clean up**. Untick any
+  file to leave it alone, watch the progress bar, then **Undo entire cleanup** puts everything back.
+- On first launch, if Downloads already has 10 or more loose files, TidyDrop opens this preview.
+- Tray menu: **Clean up my Downloads...** (replaces the old one-click "Organize files already in
+  Downloads", so bulk moves always get a preview first).
+- When two identical files are found, the original (`report.pdf`) is kept and the copy
+  (`report (1).pdf`) goes to the Trash / Recycle Bin.
+- Tests that syntax-check the Settings and installer pages.
+
 ## [1.0.3] - 2026-11-29
 
 ### Fixed
