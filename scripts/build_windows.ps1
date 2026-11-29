@@ -28,6 +28,7 @@ if ($LASTEXITCODE -ne 0) { throw "Tests failed - not building." }
     --hidden-import webview.platforms.edgechromium `
     --hidden-import webview.platforms.winforms `
     --hidden-import clr `
+    --exclude-module cryptography `
     run.pyw
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 

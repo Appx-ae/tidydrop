@@ -33,6 +33,7 @@ python -m PyInstaller --noconfirm --clean --windowed \
   --osx-bundle-identifier com.tidydrop.app \
   --hidden-import pystray._darwin \
   --hidden-import webview.platforms.cocoa \
+  --exclude-module cryptography \
   run.pyw
 
 APP="dist/TidyDrop.app"

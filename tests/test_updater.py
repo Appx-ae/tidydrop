@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+import base64
 import hashlib
 import io
 import json
@@ -224,3 +225,43 @@ def test_sign_and_verify_roundtrip():
     signing.verify(b"data", sig, public)
     with pytest.raises(signing.SignatureError):
         signing.verify(b"other", sig, public)
+
+
+def test_pure_python_verify_matches_cryptography():
+    import os
+
+    for _ in range(25):
+        private, public = signing.new_keypair()
+        message = os.urandom(os.urandom(1)[0])
+        sig = signing.sign(message, private)
+        signing.verify(message, sig, public)                       # accepted
+        with pytest.raises(signing.SignatureError):
+            signing.verify(message + b"!", sig, public)            # changed message
+        bad = bytearray(base64.b64decode(sig)); bad[5] ^= 1
+        with pytest.raises(signing.SignatureError):
+            signing.verify(message, base64.b64encode(bytes(bad)).decode(), public)  # changed signature
+
+
+def test_official_rfc8032_test_vector():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    secret = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    assert Ed25519PrivateKey.from_private_bytes(secret).sign(b"") == signing._TEST_SIGNATURE
+    signing.self_test()
+
+
+def test_app_code_does_not_need_cryptography_to_verify(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_cryptography(name, *args, **kwargs):
+        if name.startswith("cryptography"):
+            raise ImportError("not bundled")
+        return real_import(name, *args, **kwargs)
+
+    private, public = signing.new_keypair()
+    sig = signing.sign(b"release", private)
+    monkeypatch.setattr(builtins, "__import__", no_cryptography)
+    signing.verify(b"release", sig, public)
+    signing.self_test()
