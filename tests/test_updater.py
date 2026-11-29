@@ -95,3 +95,20 @@ def test_apply_only_in_installed_app(tmp_path):
     update = updater.check("1.0.0", fetch=lambda: release(), system="win32")
     with pytest.raises(updater.UpdateError, match="installed app"):
         updater.apply(update, tmp_path)  # tests run from source, never install anything
+
+
+def test_uses_a_real_certificate_store():
+    import ssl
+
+    ctx = updater.ssl_context()
+    assert isinstance(ctx, ssl.SSLContext)
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_friendly_errors():
+    import ssl
+    import urllib.error
+
+    cert = urllib.error.URLError(ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"))
+    assert updater.friendly_error(cert) == "Couldn't make a secure connection to GitHub."
+    assert "internet" in updater.friendly_error(urllib.error.URLError("timed out"))

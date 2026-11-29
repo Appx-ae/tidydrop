@@ -22,10 +22,12 @@ import platform
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,12 +85,46 @@ def asset_name(system: str | None = None, machine: str | None = None) -> str | N
     return None
 
 
+def ssl_context() -> ssl.SSLContext:
+    """Trust the same certificates the operating system trusts.
+
+    The Python bundled inside the Mac app has no certificate list of its own, so
+    plain urllib fails there with CERTIFICATE_VERIFY_FAILED. `truststore` asks
+    macOS / Windows directly (also works behind company proxies); `certifi`
+    (Mozilla's list) is the fallback."""
+    try:
+        import truststore
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:
+        pass
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _urlopen(request, timeout: float):
+    return urllib.request.urlopen(request, timeout=timeout, context=ssl_context())  # noqa: S310 - fixed https URLs
+
+
+def friendly_error(exc: Exception) -> str:
+    text = str(exc)
+    if "CERTIFICATE" in text.upper() or isinstance(getattr(exc, "reason", None), ssl.SSLError):
+        return "Couldn't make a secure connection to GitHub."
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, OSError)):
+        return "Couldn't reach GitHub. Check your internet connection."
+    return text[:160]
+
+
 def fetch_latest(timeout: float = 15) -> dict:
     request = urllib.request.Request(LATEST_API, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": f"{APP_NAME}-updater",
     })
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https URL
+    with _urlopen(request, timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -113,7 +149,7 @@ def check(current: str = __version__, fetch: Callable[[], dict] = fetch_latest,
                   str(data.get("html_url") or RELEASES_PAGE))
 
 
-def download(update: Update, folder: Path, opener: Callable = urllib.request.urlopen) -> Path:
+def download(update: Update, folder: Path, opener: Callable = _urlopen) -> Path:
     """Download and verify. Raises UpdateError if size or SHA-256 don't match."""
     target = folder / update.url.rsplit("/", 1)[-1]
     digest = hashlib.sha256()
@@ -238,7 +274,7 @@ class BackgroundUpdater:
             except Exception as exc:
                 log.info("Update check failed: %s", exc)
                 if user:
-                    self.notify("Couldn't check for updates", f"{exc}"[:200])
+                    self.notify("Couldn't check for updates", friendly_error(exc))
                 return "error"
             if not update:
                 if user:
@@ -254,7 +290,7 @@ class BackgroundUpdater:
                     apply(update, self.folder)
                 except Exception as exc:
                     log.warning("Update failed: %s", exc)
-                    self.notify("Update failed", f"{exc}\nDownload it from {RELEASES_PAGE}"[:250])
+                    self.notify("Update failed", f"{friendly_error(exc)}\nDownload it from {RELEASES_PAGE}"[:250])
                     return "error"
                 return "updating"
             if self._announced != update.version:

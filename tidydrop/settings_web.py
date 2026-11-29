@@ -241,7 +241,8 @@ class SettingsApi:
         try:
             update = updater.check()
         except Exception as exc:
-            return {"ok": False, "current": __version__, "error": f"Couldn't reach GitHub ({exc})"}
+            log.info("Update check failed: %s", exc)
+            return {"ok": False, "current": __version__, "error": updater.friendly_error(exc)}
         return {"ok": True, "current": __version__, "available": bool(update),
                 "latest": update.version if update else __version__,
                 "canInstall": FROZEN and sys.platform in ("win32", "darwin"), "page": updater.RELEASES_PAGE}
@@ -255,7 +256,8 @@ class SettingsApi:
                 return {"ok": False, "error": f"You already have the latest version (v{__version__})."}
             updater.apply(update, self._folder)
         except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            log.info("Update failed: %s", exc)
+            return {"ok": False, "error": updater.friendly_error(exc)}
         if self._window:  # the update closes and restarts TidyDrop; this window must go too
             threading.Timer(2.0, self._window.destroy).start()
         return {"ok": True, "version": update.version}
@@ -444,7 +446,7 @@ select.input option{background:#0b101e;color:var(--text)}
 .row:first-of-type{border-top:0}
 .row .txt{flex:1;min-width:0}
 .row .txt div{color:var(--text)}
-.row .txt small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+.row .txt small{display:block;color:var(--muted);font-size:12px;margin-top:1px;overflow-wrap:anywhere}
 .inline{display:flex;align-items:center;gap:8px;color:var(--soft)}
 /* switch */
 .sw{all:unset;cursor:pointer;position:relative;width:38px;height:22px;border-radius:999px;flex:none;

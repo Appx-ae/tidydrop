@@ -38,6 +38,15 @@ jobs:
           brew install create-dmg || echo "create-dmg unavailable - a plain disk image will be made"
           bash scripts/build_mac.sh
 
+      - name: Packaged app can reach GitHub (updates work)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -NoProfile -Command '$p = Start-Process "dist\TidyDrop Setup.exe" -ArgumentList "--check-updates","--config-dir","$env:RUNNER_TEMP\tdcheck" -PassThru -Wait; Get-Content "$env:RUNNER_TEMP\tdcheck\organizer.log" -ErrorAction SilentlyContinue; exit $p.ExitCode'
+          else
+            dist/TidyDrop.app/Contents/MacOS/TidyDrop --check-updates --config-dir "$RUNNER_TEMP/tdcheck"
+          fi
+
       - name: Screenshot the Mac disk image window
         if: runner.os == 'macOS'
         run: |

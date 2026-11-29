@@ -52,6 +52,8 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--install", action="store_true", help="show the installer (Windows app only)")
     parser.add_argument("--uninstall", action="store_true", help="remove the installed app (Windows app only)")
     parser.add_argument("--quiet", action="store_true", help="with --install / --uninstall: no windows or questions")
+    parser.add_argument("--check-updates", action="store_true",
+                        help="check GitHub for a newer version and exit (exit code 0 = reachable)")
     parser.add_argument("--verbose", action="store_true", help="more detail in the log")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     return parser.parse_args(argv)
@@ -129,13 +131,26 @@ def main(argv: list[str] | None = None) -> int:
             return installer.run_uninstaller(args.quiet)
         if args.install and args.quiet:  # automatic update
             return installer.run_silent_update()
-        other_mode = args.once or args.undo or args.settings or args.no_tray or args.config_dir
+        other_mode = args.once or args.undo or args.settings or args.no_tray or args.config_dir or args.check_updates
         if args.install or (not installer.running_installed_copy() and not other_mode):
             return installer.run_installer()
         installer.cleanup_after_update()
     elif args.install or args.uninstall:
         _say("Install/uninstall is part of the packaged Windows app. On a Mac, drag the app to Applications.")
         return 1
+
+    if args.check_updates:
+        from . import updater
+
+        try:
+            update = updater.check()
+        except Exception as exc:
+            log.error("Update check failed: %s", exc)
+            _say(f"ERROR: {exc}")
+            return 2
+        _say(f"OK: GitHub reachable. This is v{__version__}; "
+             + (f"v{update.version} is available." if update else "it is the latest."))
+        return 0
 
     if args.settings:
         from .settings_ui import run_settings

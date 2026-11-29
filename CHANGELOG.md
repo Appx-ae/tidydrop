@@ -2,6 +2,18 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [1.0.3] - 2026-11-29
+
+### Fixed
+- **macOS: update checks failed with "CERTIFICATE_VERIFY_FAILED"**, so Macs could not update
+  themselves. The app now uses the operating system's trusted certificates (`truststore`, with
+  `certifi` as a fallback). Every build now verifies the packaged app can reach GitHub.
+- Update errors in Settings are short and readable instead of raw technical text.
+- Mac disk image: icon names are readable and the first-launch card is no longer cut off.
+
+### Added
+- `--check-updates` command-line option (exit code 0 when GitHub is reachable).
+
 ## [1.0.2] - 2026-11-29
 
 ### Improved

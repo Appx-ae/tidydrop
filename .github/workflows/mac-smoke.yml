@@ -67,6 +67,10 @@ jobs:
           xattr -d com.apple.quarantine "$APP"
           plutil -p "$APP/Contents/Info.plist" | grep -E 'LSUIElement|CFBundleIdentifier|LSMinimumSystemVersion' || true
 
+      - name: Can the installed app reach GitHub for updates?
+        run: |
+          "$APP/Contents/MacOS/TidyDrop" --check-updates --config-dir /tmp/tdcheck || echo "UPDATE CHECK FAILED (versions before 1.0.3 lack this option or the certificate fix)"
+
       - name: Run from the command line
         run: |
           mkdir -p /tmp/td/Downloads
