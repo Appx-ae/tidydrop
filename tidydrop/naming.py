@@ -82,6 +82,9 @@ def is_generic_media_name(stem: str) -> bool:
     title = clean_title(stem)
     if is_meaningless(title) or is_meaningless(stem):
         return True
+    # No real word in it at all: numbers, sizes and codes ('988-1200x800', '1500x1000', 'a1b2-77')
+    if not re.search(r"[A-Za-z]{3,}", re.sub(r"\d+x\d+", " ", title, flags=re.I)):
+        return True
     match = _MACHINE_PREFIX.match(title)
     if not match:
         return False

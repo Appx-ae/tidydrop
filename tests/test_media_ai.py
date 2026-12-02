@@ -24,6 +24,7 @@ TODAY = datetime.now().strftime("%Y-%m-%d")
     "Screenshot 2026-11-20 at 14.03.22", "Screenshot_20261120-140322_Chrome", "Screen Recording 2026-11-20 at 10.01.02",
     "WhatsApp Image 2026-11-20 at 14.03.22", "photo_2026-11-20_14-03-22", "unnamed", "untitled (1)",
     "9f86d081884c7d659a2feaa0c55ad015", "1700000000123", "VID_20261120_140322", "Snapshot 3",
+    "988-1200x800", "1500x1000", "a1b2-77", "2026-11-20 14.03.22",
 ])
 def test_generic_media_names(stem):
     assert is_generic_media_name(stem)
