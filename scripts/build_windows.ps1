@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 # Builds dist\TidyDrop.exe - a single file, no Python needed to run it.
 # Run from PowerShell:   .\scripts\build_windows.ps1
 $ErrorActionPreference = "Stop"

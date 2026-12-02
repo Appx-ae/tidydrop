@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """Automatic updates from this app's GitHub Releases.
 
-The installed app checks https://github.com/walidriachy/tidydrop/releases
+The installed app checks https://github.com/Appx-ae/tidydrop/releases
 20 seconds after starting and then every 6 hours. When a newer version exists:
 
   Windows  downloads "TidyDrop.Setup.exe" and runs it with --install --quiet;
@@ -42,10 +42,13 @@ from .paths import FROZEN, INSTANCE_PORT, NO_WINDOW
 
 log = logging.getLogger(__name__)
 
-REPO = "walidriachy/tidydrop"
+REPO = "Appx-ae/tidydrop"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
+# The project lived at walidriachy/tidydrop until December 2026; GitHub may still hand out that address.
+# Safe to accept: every download must also match the release's signed fingerprints.
+ALLOWED_PREFIXES = (DOWNLOAD_PREFIX, "https://github.com/walidriachy/tidydrop/releases/download/")
 FIRST_CHECK_AFTER = 20          # seconds after start (let the app settle first)
 CHECK_EVERY = 6 * 3600
 MARKER = "update.json"          # written before updating, read by the new version
@@ -207,7 +210,7 @@ def check(current: str = __version__, fetch: Callable[[], dict] = fetch_latest,
         log.info("Release %s has no %s yet", tag, wanted)
         return None
     url = str(asset.get("browser_download_url") or "")
-    if not url.startswith(DOWNLOAD_PREFIX):
+    if not url.startswith(ALLOWED_PREFIXES):
         raise UpdateError(f"Unexpected download address: {url}")
     return Update(tag.lstrip("vV"), url, int(asset.get("size") or 0), asset.get("digest"),
                   str(data.get("html_url") or RELEASES_PAGE), tag)

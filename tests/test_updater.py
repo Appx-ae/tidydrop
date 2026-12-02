@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 import base64
 import hashlib
 import io
@@ -34,7 +34,7 @@ def test_asset_name(system, machine, name):
 
 
 def release(tag="v9.9.9", **extra):
-    base = "https://github.com/walidriachy/tidydrop/releases/download/" + tag + "/"
+    base = "https://github.com/Appx-ae/tidydrop/releases/download/" + tag + "/"
     data = {
         "tag_name": tag, "draft": False, "prerelease": False, "html_url": "https://github.com/x",
         "assets": [
@@ -56,6 +56,14 @@ def test_check_ignores_same_version_drafts_and_missing_assets():
     assert updater.check("9.9.9", fetch=lambda: release(), system="win32") is None
     assert updater.check("1.0.0", fetch=lambda: release(prerelease=True), system="win32") is None
     assert updater.check("1.0.0", fetch=lambda: release(), system="darwin", machine="x86_64") is None  # no Intel dmg yet
+
+
+def test_check_uses_new_address_and_accepts_old_one():
+    assert updater.LATEST_API == "https://api.github.com/repos/Appx-ae/tidydrop/releases/latest"
+    data = release()
+    old = "https://github.com/walidriachy/tidydrop/releases/download/v9.9.9/TidyDrop.Setup.exe"
+    data["assets"][0]["browser_download_url"] = old
+    assert updater.check("1.0.0", fetch=lambda: data, system="win32").url == old
 
 
 def test_check_refuses_foreign_download_urls():
@@ -151,7 +159,7 @@ import urllib.error  # noqa: E402
 
 from tidydrop import signing  # noqa: E402
 
-BASE = "https://github.com/walidriachy/tidydrop/releases/download/v9.9.9/"
+BASE = "https://github.com/Appx-ae/tidydrop/releases/download/v9.9.9/"
 
 
 def signed_release(monkeypatch, sums_text=None, signature=None, missing=()):

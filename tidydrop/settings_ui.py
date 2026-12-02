@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """The Settings window. It runs as its own small process (`--settings`) so it
 works the same on Windows and macOS; the background app picks up saved
 changes within a couple of seconds."""

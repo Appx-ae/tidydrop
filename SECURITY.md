@@ -28,5 +28,5 @@ TidyDrop inspects and organizes files inside your `Downloads` folder, so the des
 
 ### Things to know
 
-* **Unsigned indie releases:** Release builds (`TidyDrop.dmg` and `TidyDrop.Setup.exe`) are compiled directly by GitHub Actions (`.github/workflows/build.yml`) from this public repository, but are not yet signed with a paid Apple Developer or Windows Authenticode certificate. Download installers only from this repository's official [Releases](https://github.com/walidriachy/tidydrop/releases) page or [appx.ae/downloads/tidydrop](https://www.appx.ae/downloads/tidydrop).
+* **Unsigned indie releases:** Release builds (`TidyDrop.dmg` and `TidyDrop.Setup.exe`) are compiled directly by GitHub Actions (`.github/workflows/build.yml`) from this public repository, but are not yet signed with a paid Apple Developer or Windows Authenticode certificate. Download installers only from this repository's official [Releases](https://github.com/Appx-ae/tidydrop/releases) page or [appx.ae/downloads/tidydrop](https://www.appx.ae/downloads/tidydrop).
 * **Custom rules (`rules.yaml`):** Rules run locally under your normal user account permissions and never execute arbitrary shell commands.

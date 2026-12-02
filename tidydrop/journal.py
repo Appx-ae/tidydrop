@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """The activity log: every move, unzip and delete is written down so it can be
 shown in the Settings window and undone."""
 from __future__ import annotations

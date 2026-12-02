@@ -4,13 +4,13 @@
 
 **Downloads folders always turn into chaos. TidyDrop automatically sorts, renames (optionally with local AI), and clears out clutter so only the files you want to keep remain.**
 
-[![CI](https://github.com/walidriachy/tidydrop/actions/workflows/build.yml/badge.svg)](https://github.com/walidriachy/tidydrop/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/walidriachy/tidydrop?label=download)](https://github.com/walidriachy/tidydrop/releases/latest)
+[![CI](https://github.com/Appx-ae/tidydrop/actions/workflows/build.yml/badge.svg)](https://github.com/Appx-ae/tidydrop/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Appx-ae/tidydrop?label=download)](https://github.com/Appx-ae/tidydrop/releases/latest)
 [![License: PolyForm-Noncommercial-1.0.0](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-blue.svg)](LICENSE)
 ![macOS](https://img.shields.io/badge/Mac-macOS%2012%2B-black?logo=apple)
 ![Windows](https://img.shields.io/badge/PC-Windows%2010%2F11-0078D6?logo=windows)
 
-[**Download**](https://github.com/walidriachy/tidydrop/releases/latest) ·
+[**Download**](https://github.com/Appx-ae/tidydrop/releases/latest) ·
 [**Website & Live Preview**](https://www.appx.ae/downloads/tidydrop) ·
 [**Beginner guide**](docs/GUIDE.md) ·
 [Rules & AI](docs/RULES.md) ·
@@ -93,14 +93,14 @@ flowchart LR
 
 ## Quick start
 
-Download the latest installer from [**GitHub Releases**](https://github.com/walidriachy/tidydrop/releases/latest) or [**appx.ae/downloads/tidydrop**](https://www.appx.ae/downloads/tidydrop):
+Download the latest installer from [**GitHub Releases**](https://github.com/Appx-ae/tidydrop/releases/latest) or [**appx.ae/downloads/tidydrop**](https://www.appx.ae/downloads/tidydrop):
 
 ### macOS
 
 **Quickest: one line in Terminal, no security prompts.** Open **Terminal** (Applications → Utilities) and paste:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/walidriachy/tidydrop/main/scripts/install-mac.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/install-mac.sh | bash
 ```
 
 It picks the right build for your Mac, checks its SHA-256 fingerprint, installs it into Applications and opens it. Because it doesn't come through a browser, macOS doesn't ask you to approve it ([read the script](scripts/install-mac.sh)).
@@ -108,8 +108,8 @@ It picks the right build for your Mac, checks its SHA-256 fingerprint, installs 
 **Or with the disk image (`TidyDrop.dmg`):**
 
 1. Download the right disk image for your Mac (Apple menu > About This Mac):
-   - **Apple Silicon (M1 and later):** [**`TidyDrop.dmg`**](https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop.dmg)
-   - **Intel:** [**`TidyDrop-Intel.dmg`**](https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop-Intel.dmg)
+   - **Apple Silicon (M1 and later):** [**`TidyDrop.dmg`**](https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop.dmg)
+   - **Intel:** [**`TidyDrop-Intel.dmg`**](https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop-Intel.dmg)
 2. Open it and drag **TidyDrop** into **Applications**.
 3. Open TidyDrop from Applications. Because open-source releases are not notarized with a paid Apple Developer certificate yet, macOS blocks the first launch:
    - Click **Done** on the warning, then open **Apple menu → System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to *"TidyDrop" was blocked*, then confirm with **Open Anyway** and your password.
@@ -118,7 +118,7 @@ It picks the right build for your Mac, checks its SHA-256 fingerprint, installs 
 
 ### Windows (`TidyDrop.Setup.exe`)
 
-1. Download and run [**`TidyDrop.Setup.exe`**](https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop.Setup.exe) (no administrator password required).
+1. Download and run [**`TidyDrop.Setup.exe`**](https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop.Setup.exe) (no administrator password required).
 2. If Windows SmartScreen displays *"Windows protected your PC"*, click **More info → Run anyway**.
 3. Click **Install**. TidyDrop appears in your system tray by the clock — right-click for **Settings & activity log**, **Pause**, **Preview mode**, **Undo**, and **Start at login**.
 
@@ -207,9 +207,9 @@ Bug reports, new rule ideas, documentation fixes, and pull requests are welcome.
 TidyDrop is licensed under the [**PolyForm Noncommercial License 1.0.0**](LICENSE) (SPDX: `PolyForm-Noncommercial-1.0.0`). Copyright (c) 2026 walidriachy. The plain-words version is in [**NOTICE**](NOTICE):
 
 - **Free for personal use.** Download, use, change and share it at no cost for personal and other noncommercial purposes. Schools, charities and other noncommercial organizations may use it too.
-- **Selling needs written permission.** Selling TidyDrop, selling access to it (paid downloads, bundles, subscriptions, hosted services) or using it in a business requires written permission from the copyright holder. Ask through [this repository](https://github.com/walidriachy/tidydrop).
+- **Selling needs written permission.** Selling TidyDrop, selling access to it (paid downloads, bundles, subscriptions, hosted services) or using it in a business requires written permission from the copyright holder. Ask through [this repository](https://github.com/Appx-ae/tidydrop).
 - **Keep LICENSE and NOTICE** with every copy, changed or not.
-- **If you paid for TidyDrop, you paid for something free.** The only official download is [github.com/walidriachy/tidydrop/releases](https://github.com/walidriachy/tidydrop/releases).
+- **If you paid for TidyDrop, you paid for something free.** The only official download is [github.com/Appx-ae/tidydrop/releases](https://github.com/Appx-ae/tidydrop/releases).
 
 Versions v1.0.0 through v1.1.0 were published under the MIT License and copies of those versions remain under it. v1.1.1 and later are under the PolyForm Noncommercial License 1.0.0.
 

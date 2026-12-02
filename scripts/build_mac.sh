@@ -1,11 +1,24 @@
 #!/bin/bash
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
-# Builds "dist/TidyDrop.app" on a Mac.
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
+# Builds the Mac disk image "dist/TidyDrop.dmg" (or TidyDrop-Intel.dmg) on a Mac.
 # Needs Python 3.12+ (python.org installer or `brew install python`).
-# Run in Terminal:   bash scripts/build_mac.sh
+# Run in Terminal:
+#   bash scripts/build_mac.sh             build the .dmg
+#   bash scripts/build_mac.sh --install   build, then install into /Applications to test it
+# Afterwards the loose dist/TidyDrop.app and build/ are deleted, so macOS (Spotlight,
+# Launchpad, "Open With") never shows a second TidyDrop. Only the .dmg stays.
+# KEEP_APP=1 keeps dist/TidyDrop.app (the CI build checks it after building).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+INSTALL=""
+for arg in "$@"; do
+  case "$arg" in
+    --install) INSTALL="yes" ;;
+    *) echo "Unknown option: $arg (use --install)"; exit 1 ;;
+  esac
+done
 
 PYTHON="${PYTHON:-python3}"
 if ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
@@ -88,6 +101,29 @@ if [ -z "$BUILT" ]; then
 fi
 rm -rf "$STAGE"
 
+if [ -n "$INSTALL" ]; then
+  echo "Installing into /Applications..."
+  pkill -f "/Applications/TidyDrop.app/Contents/MacOS/" >/dev/null 2>&1 || true
+  sleep 1
+  DEST="/Applications/TidyDrop.app"
+  if [ -w /Applications ]; then
+    rm -rf "$DEST"; ditto "$APP" "$DEST"
+  else
+    echo "Your password is needed to copy TidyDrop into /Applications."
+    sudo rm -rf "$DEST"; sudo ditto "$APP" "$DEST"
+  fi
+fi
+
+# No loose copies of the app outside /Applications: macOS would list them as a second TidyDrop.
+if [ "${KEEP_APP:-}" != "1" ]; then
+  rm -rf "$APP" build
+fi
+
 echo ""
 echo "Built: $DMG"
-echo "Open it, drag TidyDrop onto Applications, then follow the first-launch steps shown in the window."
+if [ -n "$INSTALL" ]; then
+  open "/Applications/TidyDrop.app"
+  echo "Installed and opened /Applications/TidyDrop.app - look for its icon in the menu bar."
+else
+  echo "Open it, drag TidyDrop onto Applications, then follow the first-launch steps shown in the window."
+fi

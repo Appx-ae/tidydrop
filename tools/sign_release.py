@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """Signs a release's SHA256SUMS.txt -> SHA256SUMS.txt.sig (used by the release job).
 
     TIDYDROP_SIGNING_KEY=<private key> python tools/sign_release.py artifacts/SHA256SUMS.txt

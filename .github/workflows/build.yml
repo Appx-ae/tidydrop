@@ -49,7 +49,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           brew install create-dmg || echo "create-dmg unavailable - a plain disk image will be made"
-          bash scripts/build_mac.sh
+          KEEP_APP=1 bash scripts/build_mac.sh   # keep dist/TidyDrop.app for the check below
 
       - name: Packaged app can reach GitHub (updates work)
         shell: bash

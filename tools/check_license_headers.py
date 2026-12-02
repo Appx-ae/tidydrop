@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """Checks that every source file starts with the project's two-line license header.
 
     python tools/check_license_headers.py          # check (exit code 1 if any are missing)
@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = [
     "# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0",
-    "# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)",
+    "# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)",
 ]
 EXTENSIONS = {".py", ".pyw", ".sh", ".ps1"}
 SKIP_DIRS = {".venv", ".venv-mac", "build", "dist", "assets", "__pycache__", ".git", ".pytest_cache"}

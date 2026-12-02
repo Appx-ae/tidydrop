@@ -13,7 +13,7 @@ installs into Applications and opens TidyDrop. macOS only asks about files a bro
 so there is no "Open Anyway" step:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/walidriachy/tidydrop/main/scripts/install-mac.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/install-mac.sh | bash
 ```
 
 ## Plain text
@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/walidriachy/tidydrop/main/scripts/i
       <h4>Mac</h4>
       <ol>
         <li>Open <code>TidyDrop.dmg</code> and drag TidyDrop into Applications
-            (Intel Mac: <a href="https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop-Intel.dmg">TidyDrop-Intel.dmg</a>).</li>
+            (Intel Mac: <a href="https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop-Intel.dmg">TidyDrop-Intel.dmg</a>).</li>
         <li>Open TidyDrop and click <strong>Done</strong> on the warning.</li>
         <li>Go to <strong>System Settings &rsaquo; Privacy &amp; Security</strong>, scroll down,
             click <strong>Open Anyway</strong> and confirm.</li>
@@ -65,6 +65,6 @@ Download links that always point at the newest release:
 
 | File | Link |
 |---|---|
-| Windows | https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop.Setup.exe |
-| Mac (Apple Silicon, M1 and later) | https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop.dmg |
-| Mac (Intel) | https://github.com/walidriachy/tidydrop/releases/latest/download/TidyDrop-Intel.dmg |
+| Windows | https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop.Setup.exe |
+| Mac (Apple Silicon, M1 and later) | https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop.dmg |
+| Mac (Intel) | https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop-Intel.dmg |

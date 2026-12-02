@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """Safe unzipping: never writes outside the target folder, refuses zip bombs,
 and keeps the "downloaded from the internet" mark on extracted files so
 Windows SmartScreen / macOS Gatekeeper still warn about them."""

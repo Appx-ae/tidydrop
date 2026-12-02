@@ -4,5 +4,5 @@ contact_links:
     url: https://www.appx.ae/downloads/tidydrop
     about: Preview TidyDrop and download the latest macOS & Windows installers.
   - name: Security Vulnerability
-    url: https://github.com/walidriachy/tidydrop/security/advisories/new
+    url: https://github.com/Appx-ae/tidydrop/security/advisories/new
     about: Report security issues privately instead of opening a public issue.

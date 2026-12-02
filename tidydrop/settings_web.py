@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """The Settings & Activity window, drawn with the system's own web view
 (WKWebView on macOS, Edge WebView2 on Windows) through pywebview.
 
@@ -789,7 +789,7 @@ select.input option{background:#0b101e;color:var(--text)}
         <div class="callout warn" style="margin:0 0 14px">
           <svg width="18" height="18"><use href="#i-alert"/></svg>
           <div><b>TidyDrop is free.</b> If you paid for it, you were charged for something that is free.
-            The only official download is <a href="#" data-link="releases" class="mono" style="color:#fff">github.com/walidriachy/tidydrop/releases</a>.</div>
+            The only official download is <a href="#" data-link="releases" class="mono" style="color:#fff">github.com/Appx-ae/tidydrop/releases</a>.</div>
         </div>
         <div class="card">
           <h2>License</h2>

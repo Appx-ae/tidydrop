@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """Windows installer and uninstaller, built into the app itself.
 
 Double-clicking "TidyDrop Setup.exe" shows a small Install window.
@@ -417,7 +417,7 @@ h1{margin:0;font-size:22px;letter-spacing:.2px}
 
 <div class="grow"></div>
 <div class="legal">Free for personal use · PolyForm Noncommercial 1.0.0 · __COPYRIGHT__<br>
-  Paid for this? It's free. Official download: github.com/walidriachy/tidydrop</div>
+  Paid for this? It's free. Official download: github.com/Appx-ae/tidydrop</div>
 <div class="bar"><span class="err" id="err"></span>
   <button class="btn" id="cancel">Cancel</button>
   <button class="btn primary" id="go"><span class="spin" id="spin"></span><span id="goText">Install</span></button></div>

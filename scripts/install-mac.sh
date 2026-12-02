@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 # TidyDrop one-line installer for Mac (no "Open Anyway" step).
 #
-#   curl -fsSL https://raw.githubusercontent.com/walidriachy/tidydrop/main/scripts/install-mac.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/install-mac.sh | bash
 #
 # Downloads the newest release straight from GitHub with curl, picks the right
 # build for this Mac (Apple Silicon or Intel), checks its SHA-256 against the
@@ -12,7 +12,7 @@
 # so installing this way skips it. Read this script before running it if you like.
 set -euo pipefail
 
-REPO="walidriachy/tidydrop"
+REPO="Appx-ae/tidydrop"
 if [ "$(uname -s)" != "Darwin" ]; then echo "This installer is for macOS."; exit 1; fi
 if [ "$(uname -m)" = "arm64" ]; then ASSET="TidyDrop.dmg"; KIND="Apple Silicon"; else ASSET="TidyDrop-Intel.dmg"; KIND="Intel"; fi
 

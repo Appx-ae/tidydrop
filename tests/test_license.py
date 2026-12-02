@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)
+# Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """License, notice, headers and provenance stay in place."""
 import hashlib
 import re
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # SHA-256 of the official text at
 # https://raw.githubusercontent.com/polyformproject/polyform-licenses/1.0.0/PolyForm-Noncommercial-1.0.0.md
 OFFICIAL_SHA256 = "c0ea4a896d2c8c394b29f9427589996db826cd501c512279ff0ed3ef48fabbe5"
-NOTICE_LINE = "Required Notice: Copyright (c) 2026 walidriachy (https://github.com/walidriachy/tidydrop)"
+NOTICE_LINE = "Required Notice: Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)"
 
 
 def test_license_is_the_official_text_plus_required_notice():
@@ -49,7 +49,7 @@ def test_origin_is_project_specific_and_in_the_pages():
 def test_about_shows_license_and_official_link(tmp_path):
     info = SettingsApi(tmp_path).about()
     assert info["licenseId"] == "PolyForm-Noncommercial-1.0.0"
-    assert info["projectUrl"] == "https://github.com/walidriachy/tidydrop"
+    assert info["projectUrl"] == "https://github.com/Appx-ae/tidydrop"
     assert NOTICE_LINE in info["licenseText"]
     assert "free for personal use" in info["noticeText"].lower()
     assert info["origin"] == tidydrop.ORIGIN
