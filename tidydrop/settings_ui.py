@@ -88,6 +88,7 @@ def _run_tk_settings(folder: Path | None = None) -> None:
     v_dupes = tk.StringVar(value=DUPLICATE_CHOICES.get(settings["duplicates"], DUPLICATE_CHOICES["trash"]))
     v_notify = tk.BooleanVar(value=settings["notifications"])
     v_missed = tk.BooleanVar(value=settings["process_missed_on_start"])
+    v_weekly = tk.BooleanVar(value=settings.get("weekly_summary", True))
     v_dry = tk.BooleanVar(value=settings["dry_run"])
     v_login = tk.BooleanVar(value=autostart.is_enabled())
 
@@ -143,6 +144,7 @@ def _run_tk_settings(folder: Path | None = None) -> None:
     row += 1
     for text, var in (
         ("Show a notification for each organized file", v_notify),
+        ("Weekly summary of what TidyDrop did", v_weekly),
         ("Sort downloads that arrived while the app was closed", v_missed),
         ("Preview mode - only log what would happen, don't move anything", v_dry),
     ):
@@ -159,6 +161,7 @@ def _run_tk_settings(folder: Path | None = None) -> None:
     ai_tab.columnconfigure(1, weight=1)
     ai = settings["ai"]
     v_ai_on = tk.BooleanVar(value=ai["enabled"])
+    v_ai_media = tk.BooleanVar(value=ai.get("pictures_and_videos", True))
     v_ai_url = tk.StringVar(value=ai["url"])
     v_ai_model = tk.StringVar(value=ai["model"])
     v_ai_timeout = tk.IntVar(value=int(ai.get("timeout_seconds", 60)))
@@ -171,7 +174,9 @@ def _run_tk_settings(folder: Path | None = None) -> None:
               "Everything stays on this computer. If Ollama isn't running, normal renaming is used.\n\n"
               "Setup: install Ollama from ollama.com, then run:   ollama pull llama3.2"),
     ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
-    ttk.Checkbutton(ai_tab, text="Use AI to name documents", variable=v_ai_on).grid(row=1, column=0, columnspan=3, sticky="w")
+    ttk.Checkbutton(ai_tab, text="Use AI to name documents", variable=v_ai_on).grid(row=1, column=0, sticky="w")
+    ttk.Checkbutton(ai_tab, text="Pictures and videos too (needs a model that sees images, e.g. gemma3)",
+                    variable=v_ai_media).grid(row=1, column=1, columnspan=2, sticky="w", padx=6)
     ttk.Label(ai_tab, text="Ollama address").grid(row=2, column=0, sticky="w", pady=4)
     ttk.Entry(ai_tab, textvariable=v_ai_url).grid(row=2, column=1, columnspan=2, sticky="ew", padx=6)
     ttk.Label(ai_tab, text="Model").grid(row=3, column=0, sticky="w", pady=4)
@@ -298,6 +303,7 @@ def _run_tk_settings(folder: Path | None = None) -> None:
                 "duplicates": next((k for k, v in DUPLICATE_CHOICES.items() if v == v_dupes.get()), "trash"),
                 "notifications": bool(v_notify.get()),
                 "process_missed_on_start": bool(v_missed.get()),
+                "weekly_summary": bool(v_weekly.get()),
                 "dry_run": bool(v_dry.get()),
             })
             new["ai"] = {
@@ -305,6 +311,7 @@ def _run_tk_settings(folder: Path | None = None) -> None:
                 "url": v_ai_url.get().strip() or DEFAULT_SETTINGS["ai"]["url"],
                 "model": v_ai_model.get().strip() or DEFAULT_SETTINGS["ai"]["model"],
                 "timeout_seconds": max(5, int(v_ai_timeout.get())),
+                "pictures_and_videos": bool(v_ai_media.get()),
             }
         except (tk.TclError, ValueError):
             messagebox.showerror(APP_NAME, "Please enter whole numbers in the number boxes.")

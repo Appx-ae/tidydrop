@@ -23,13 +23,27 @@ from .classify import decide
 from .config import Config
 from .dupes import DuplicateFinder
 from .journal import Journal
-from .metadata import IGNORED_NAMES, TEMP_EXTENSIONS, FileInfo, gather, is_temp_name
-from .naming import build_filename, clean_title, sanitize_component, sanitize_filename, unique_path
+from .metadata import (IGNORED_NAMES, IMAGE_EXTS, TEMP_EXTENSIONS, VIDEO_EXTS, FileInfo, gather, is_temp_name,
+                       looks_scanned, pdf_page_picture, picture_preview, video_frame)
+from .naming import (build_filename, clean_title, is_generic_media_name, sanitize_component, sanitize_filename,
+                     unique_path)
 from .paths import TRASH_NAME, same_path
 from .state import State
 
 log = logging.getLogger(__name__)
 Notifier = Callable[[str, str], None]
+SUMMARY_EVERY = 7 * 86400
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _size_text(size: int) -> str:
+    for unit, step in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if size >= step:
+            return f"{size / step:.1f} {unit}".replace(".0 ", " ")
+    return f"{size} bytes"
 
 
 def send_to_trash(path: Path) -> None:
@@ -116,14 +130,32 @@ class Organizer:
 
     def _ai_title(self, info: FileInfo) -> str | None:
         ai = self.cfg.settings.get("ai") or {}
-        if not ai.get("enabled") or not info.text.strip():
+        if not ai.get("enabled"):
             return None
         client = OllamaClient(
             str(ai.get("url") or "http://127.0.0.1:11434"),
             str(ai.get("model") or "llama3.2"),
             float(ai.get("timeout_seconds") or 60),
         )
-        return client.suggest_title(info.name, info.source_domain, info.category, info.text)
+        kind = info.ext.lower()
+        if kind == "pdf" and looks_scanned(info.text) and client.can_see_images():
+            page = pdf_page_picture(info.path)  # a scan: read the page picture instead
+            if page:
+                return client.suggest_picture_title(info.name, info.source_domain, page, kind="scan")
+        if info.text.strip():
+            return client.suggest_title(info.name, info.source_domain, info.category, info.text)
+
+        # Pictures and videos: only when the name came from a camera, phone or browser.
+        is_picture, is_video = kind in IMAGE_EXTS, kind in VIDEO_EXTS
+        if not (is_picture or is_video) or not ai.get("pictures_and_videos", True):
+            return None
+        if not is_generic_media_name(info.stem) or not client.can_see_images():
+            return None
+        picture = video_frame(info.path, info.duration) if is_video else picture_preview(info.path)
+        if not picture:
+            return None
+        return client.suggest_picture_title(info.name, info.source_domain, picture,
+                                            kind="video" if is_video else "picture")
 
     # ----------------------------------------------------------- the pipeline
     def process(self, path: Path, quiet: bool = False) -> str | None:
@@ -148,7 +180,7 @@ class Organizer:
                                              f"Same file already in {where}\nWould move it to the {TRASH_NAME}")
                     send_to_trash(path)
                     self._record({
-                        "file": path.name, "rule": "Duplicate",
+                        "file": path.name, "rule": "Duplicate", "size": info.size,
                         "summary": f"Copy of {where} - moved to {TRASH_NAME}",
                         "ops": [{"op": "trash", "path": str(path)}],
                     })
@@ -407,13 +439,14 @@ class Organizer:
                     if not path.exists():
                         continue
                     try:
+                        size = path.stat().st_size if path.is_file() else 0
                         send_to_trash(path)
                     except OSError as exc:
                         log.warning("Could not remove expired %s: %s", path.name, exc)
                         continue
                     self.dupes.remove(path)
                     self.journal.add({
-                        "file": path.name, "rule": "Expired", "expired_of": action["id"],
+                        "file": path.name, "rule": "Expired", "expired_of": action["id"], "size": size,
                         "summary": f"Time limit reached - moved to {TRASH_NAME}",
                         "ops": [{"op": "trash", "path": str(path)}],
                     })
@@ -423,6 +456,45 @@ class Organizer:
             names = ", ".join(removed[:3]) + (f" and {len(removed) - 3} more" if len(removed) > 3 else "")
             self.notify(f"Cleaned up {len(removed)} old file(s)", f"{names}\nTime limit reached - moved to the {TRASH_NAME}")
         return removed
+
+    # ----------------------------------------------------------- weekly summary
+    def weekly_summary(self, now: float | None = None) -> str | None:
+        """Once a week, one notification saying what TidyDrop did. Counted from the
+        activity log on this computer; nothing is sent anywhere."""
+        if not self.cfg.settings.get("weekly_summary", True):
+            return None
+        now = time.time() if now is None else now
+        last = float(self.state.get("last_summary") or 0)
+        if not last:  # first run: start counting from now
+            self.state.set("last_summary", now)
+            return None
+        if now - last < SUMMARY_EVERY:
+            return None
+        self.state.set("last_summary", now)
+        week = [a for a in self.journal.actions() if last <= float(a.get("ts") or 0) < now and not a.get("undone")]
+        rules = [a.get("rule") for a in week]
+        duplicates, unzipped, expired = rules.count("Duplicate"), rules.count("Unzipped"), rules.count("Expired")
+        moves = [a for a in week if a.get("rule") not in ("Duplicate", "Unzipped", "Expired")
+                 and any(op.get("op") == "move" for op in a.get("ops", []))]
+        renamed = sum(1 for a in moves for op in a["ops"][:1]
+                      if op.get("op") == "move" and Path(op["dst"]).name != Path(op["src"]).name)
+        if not (moves or duplicates or unzipped or expired):
+            return None  # a quiet week: no notification
+        lines = []
+        if moves:
+            lines.append(f"Sorted {_count(len(moves), 'file')}" + (f", {renamed} renamed" if renamed else ""))
+        if unzipped:
+            lines.append(f"Unzipped {_count(unzipped, 'archive')}")
+        cleared = [part for part in (_count(duplicates, "duplicate") if duplicates else "",
+                                     _count(expired, "old installer") if expired else "") if part]
+        if cleared:
+            freed = sum(int(a.get("size") or 0) for a in week if a.get("rule") in ("Duplicate", "Expired"))
+            lines.append(f"Moved {' and '.join(cleared)} to the {TRASH_NAME}"
+                         + (f" ({_size_text(freed)})" if freed else ""))
+        body = "\n".join(lines)
+        self.notify(f"{APP_NAME} this week", body)
+        log.info("Weekly summary: %s", body.replace("\n", "; "))
+        return body
 
     def undo(self, action_id: str | None = None) -> str:
         """Undo the newest action (or a specific one)."""

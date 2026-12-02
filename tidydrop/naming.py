@@ -65,6 +65,33 @@ def is_meaningless(title: str) -> bool:
     return not title or bool(_MEANINGLESS.fullmatch(title))
 
 
+_MACHINE_PREFIX = re.compile(
+    r"^(?:screenshot|screen[\s_-]?shot|screen[\s_-]?recording|screen[\s_-]?capture|capture|snip|snapshot"
+    r"|photo|image|img|pic|picture|video|vid|movie|clip|recording|camera|pxl|dsc|dscn|mvimg|gopr|dji"
+    r"|whatsapp[\s_-]?(?:image|video)|signal|telegram|messenger|snapchat|instagram|unnamed|untitled|download)"
+    r"(?=$|[\s_\-.(\d])",
+    re.I,
+)
+_TIME_WORDS = {"at", "am", "pm"}
+
+
+def is_generic_media_name(stem: str) -> bool:
+    """A camera / phone / browser name for a picture or video ('IMG_4821',
+    'Screenshot 2026-11-20 at 14.03.22', 'download (3)', a long hex code)
+    rather than one a person chose ('Paris trip', 'Screenshot of bank error')."""
+    title = clean_title(stem)
+    if is_meaningless(title) or is_meaningless(stem):
+        return True
+    match = _MACHINE_PREFIX.match(title)
+    if not match:
+        return False
+    rest = title[match.end():]
+    words = [w for w in re.findall(r"[A-Za-z]+", rest) if w.lower() not in _TIME_WORDS]
+    if not words:
+        return True
+    return len(words) == 1 and bool(re.search(r"\d", rest))  # 'Screenshot_20261120-140322_Chrome'
+
+
 def is_good_doc_title(title: str) -> bool:
     """Is a title stored inside a PDF/Word file worth using as the file name?"""
     t = (title or "").strip()

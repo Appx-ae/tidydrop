@@ -2,6 +2,25 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [1.2.0] - 2026-12-02
+
+### Added
+- **AI names for pictures and videos.** With a local model that can see images (such as `gemma3`),
+  photos, screenshots and videos get names that say what they show: `IMG_4821.jpg` becomes
+  `2026-11-20 Mountain Lake Reflecting Sunlight.jpg`. Videos are named from one frame in the middle
+  (needs ffmpeg). Only camera, phone and browser names are changed; names you chose are kept. The
+  model gets a small copy of the picture, never leaves your computer, and is told never to guess who
+  a person is. New switch: **Settings > AI renaming > Pictures and videos too** (on by default).
+- **Scanned PDFs get AI names.** A scan has no text, only a picture of the page, so the model now
+  reads the page picture: `scan0001.pdf` becomes `Dubai Electricity & Water Authority Invoice.pdf`.
+- **Excel spreadsheets get AI names** (`.xlsx`, `.xlsm`), read from the first rows of the first sheet.
+  Rules with `text_contains_any` now also look inside spreadsheets.
+- **Weekly summary**: one notification a week, e.g. "Sorted 42 files, 30 renamed. Moved 6 duplicates
+  and 3 old installers to the Recycle Bin (1.3 GB)". Counted from the activity log on this computer;
+  nothing is sent anywhere. Nothing is shown after a quiet week. Switch: **Settings > General >
+  Weekly summary**.
+- The AI test in Settings now says whether the chosen model can also name pictures and videos.
+
 ## [1.1.3] - 2026-11-29
 
 ### Security

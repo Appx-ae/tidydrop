@@ -51,3 +51,22 @@ TidyDrop can ask a local Ollama model to suggest clean titles for vague document
    ```
 3. Open TidyDrop **Settings → AI renaming**.
 4. Enable **Use AI to name documents**, click **Find models**, select `llama3.2`, and click **Test with a sample invoice**.
+
+Excel spreadsheets (`.xlsx`, `.xlsm`) are read too, from the first rows of the first sheet.
+
+### Pictures, scans and videos
+
+With a model that can see images (for example `ollama pull gemma3:12b`), TidyDrop also names photos, screenshots and videos from what they show:
+
+| Before | After |
+|---|---|
+| `IMG_4821.jpg` | `2026-11-20 Mountain Lake Reflecting Sunlight.jpg` |
+| `scan0001.pdf` (a scan with no text) | `2026-11-20 Dubai Electricity & Water Authority Invoice.pdf` |
+| `Screenshot 2026-12-02 at 12.15.40.png` | `Images/Screenshots/2026-12-02 Bank Login Error Message.png` |
+| `VID_20261120_140322.mp4` | `2026-11-20 Birthday Cake With Candles 1080p 2min.mp4` |
+
+- Only names made by a camera, phone or browser are changed (`IMG_4821`, `PXL_...`, `Screenshot ...`, `download (3)`). A name you chose yourself, such as `Paris trip.jpg`, is kept.
+- The model gets a small copy of the picture (at most 768 pixels wide). For videos it gets one frame from the middle, which needs [ffmpeg](https://ffmpeg.org) (`winget install ffmpeg` or `brew install ffmpeg`). Without ffmpeg, videos keep normal names.
+- The AI is told never to guess who a person is.
+- Turn it off with **Settings → AI renaming → Pictures and videos too** (`ai.pictures_and_videos: false` in `settings.yaml`).
+- With a text-only model such as `llama3.2`, pictures and videos simply keep normal names.

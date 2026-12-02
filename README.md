@@ -66,12 +66,13 @@ IMG_4821.HEIC                               ├── Transfers/
 |---|---|
 | ⏳ **Waits for downloads to finish** | Ignores `.crdownload`, `.part`, and in-progress files. Only touches a file after it stops growing and nothing holds it open |
 | 🌐 **Source-URL aware** | Reads the download URL Windows (`Zone.Identifier`) and macOS (`com.apple.quarantine`) store on each file so rules like "WeTransfer → `Transfers/{month}`" work automatically |
-| 🔎 **Deep metadata extraction** | Reads PDF, Word, and PowerPoint titles/text, camera EXIF dates, and video resolution & duration (via `ffprobe` if installed) |
+| 🔎 **Deep metadata extraction** | Reads PDF, Word, PowerPoint and Excel titles/text, camera EXIF dates, and video resolution & duration (via `ffprobe` if installed) |
 | 🏷️ **Smart renaming** | Turns `Untitled video (2).mp4` into `2025-10-12 Untitled video 1080p 3min.mp4` while keeping installers, code, and fonts untouched |
-| 🧠 **Optional local AI (Ollama)** | Sends unclear filenames like `scan0001.pdf` to a local model on `127.0.0.1:11434` (`2026-11-20 Adobe Creative Cloud Invoice.pdf`). Zero cloud egress |
+| 🧠 **Optional local AI (Ollama)** | Sends unclear filenames like `scan0001.pdf` to a local model on `127.0.0.1:11434` (`2026-11-20 Adobe Creative Cloud Invoice.pdf`). With a vision model it also names scanned PDFs, photos, screenshots and videos (`IMG_4821.jpg` → `Mountain Lake Reflecting Sunlight.jpg`). Zero cloud egress |
 | 📦 **Safe auto-unzip** | Extracts `.zip` and `.tar.gz` safely with zip-slip & zip-bomb guards, sends the archive to Trash, and preserves the OS internet warning mark on extracted files |
 | 🧹 **Clutter & duplicate cleanup** | Moves exact SHA-256 duplicate copies (`file (1).pdf`) and installers older than 14 days (`.exe .msi .dmg .pkg`, configurable) safely to Trash |
 | ✨ **Clean up an already-messy folder** | **Clean up my Downloads** scans what's already there and shows a full before → after preview (new names, folders, duplicates, archives, old installers). Untick anything, click Clean up, and undo the whole cleanup in one click |
+| 📊 **Weekly summary** | One notification a week: files sorted, duplicates and old installers cleared, space they took. Counted on your computer only; can be turned off |
 | ↩️ **Full Activity Log & Undo** | Every action is recorded in `activity.jsonl` and reversible with one click from the tray menu, Settings window, or CLI (`--undo`) |
 | 👁️ **Preview mode (Dry run)** | Test rules safely without moving a single file — preview every planned rename and destination right inside the Activity log |
 | 🛡️ **Trash-only safety** | Uses OS Trash / Recycle Bin (`Send2Trash`) exclusively. TidyDrop never permanently erases files |
@@ -150,6 +151,7 @@ rules:
 1. Install [Ollama](https://ollama.com) locally.
 2. Pull a fast local model: `ollama pull llama3.2`
 3. Open **Settings → AI renaming**, enable **Use AI to name documents**, click **Find models**, and test on a sample invoice.
+4. For photos, screenshots and videos too, use a model that can see images: `ollama pull gemma3:12b` (videos also need `ffmpeg`). `IMG_4821.jpg` becomes `2026-11-20 Mountain Lake Reflecting Sunlight.jpg`; names you chose yourself are kept.
 
 Full rules & template documentation: [**docs/RULES.md**](docs/RULES.md).
 

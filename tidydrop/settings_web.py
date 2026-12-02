@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 
 SAMPLE_TEXT = ("Adobe Inc. INVOICE  Invoice number: IN-58213  Date: 20 Nov 2026  Bill to: Acme Ltd  "
                "Creative Cloud All Apps - monthly plan  Total: $54.99  Amount paid: $54.99")
-BOOL_KEYS = ("rename", "auto_extract", "trash_archive_after_extract", "notifications",
+BOOL_KEYS = ("rename", "auto_extract", "trash_archive_after_extract", "notifications", "weekly_summary",
              "process_missed_on_start", "dry_run", "auto_update")
 
 
@@ -187,6 +187,8 @@ class SettingsApi:
                 "url": str(ai.get("url") or "").strip() or DEFAULT_SETTINGS["ai"]["url"],
                 "model": str(ai.get("model") or "").strip() or DEFAULT_SETTINGS["ai"]["model"],
                 "timeout_seconds": min(600, max(5, int(ai.get("timeout_seconds", new["ai"]["timeout_seconds"])))),
+                "pictures_and_videos": bool(ai.get("pictures_and_videos",
+                                                   new["ai"].get("pictures_and_videos", True))),
             }
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": f"Please check the number and date fields ({exc})."}
@@ -239,7 +241,7 @@ class SettingsApi:
         settings, _ = self._settings()
         name = build_filename(info, settings.get("name_template") or "{date} {title} {extra}",
                               settings.get("date_format") or "%Y-%m-%d", title)
-        return {"ok": True, "title": title, "name": name, "ms": ms}
+        return {"ok": True, "title": title, "name": name, "ms": ms, "vision": client.can_see_images()}
 
     # ------------------------------------------------------------ "Clean up my Downloads"
     def cleanup_progress(self) -> dict:
@@ -756,6 +758,8 @@ select.input option{background:#0b101e;color:var(--text)}
             <p class="hint">How TidyDrop behaves on this computer.</p>
             <div class="row"><div class="txt"><div>Show notifications</div><small>A pop-up for every file it handles</small></div>
               <button class="sw" role="switch" data-key="notifications"></button></div>
+            <div class="row"><div class="txt"><div>Weekly summary</div><small>Once a week: how many files were sorted and how much was cleared. Counted on this computer only</small></div>
+              <button class="sw" role="switch" data-key="weekly_summary"></button></div>
             <div class="row"><div class="txt"><div>Sort missed downloads on launch</div><small>Files that arrived while it was closed</small></div>
               <button class="sw" role="switch" data-key="process_missed_on_start"></button></div>
             <div class="row"><div class="txt"><div>Preview mode (dry run)</div><small>Only log what would happen</small></div>
@@ -804,7 +808,7 @@ select.input option{background:#0b101e;color:var(--text)}
 
       <!-- ================= AI ================= -->
       <section class="page" id="p-ai">
-        <div class="head"><div><h1>AI renaming</h1><p class="sub">A local model reads documents and gives them clear names.</p></div></div>
+        <div class="head"><div><h1>AI renaming</h1><p class="sub">A local model reads documents and looks at pictures and videos to give them clear names.</p></div></div>
         <div class="card">
           <div class="ai-head">
             <div class="ic"><svg width="22" height="22"><use href="#i-chip"/></svg></div>
@@ -817,6 +821,9 @@ select.input option{background:#0b101e;color:var(--text)}
           <div class="row" style="padding-top:0"><div class="txt"><div>Use AI to name documents</div>
             <small>PDF, Word, PowerPoint and text files. Falls back to normal naming if Ollama is off.</small></div>
             <button class="sw" role="switch" data-key="ai.enabled"></button></div>
+          <div class="row"><div class="txt"><div>Pictures and videos too</div>
+            <small>Photos, screenshots and videos with names like IMG_4821 or Screenshot 2026-11-20. Names you chose yourself are kept. Needs a model that can see images, such as gemma3; videos also need ffmpeg.</small></div>
+            <button class="sw" role="switch" data-key="ai.pictures_and_videos"></button></div>
           <div class="field"><label for="ai_url">Ollama address</label><input class="input" id="ai_url" spellcheck="false"><span></span></div>
           <div class="field"><label for="ai_model">Model</label>
             <input class="input" id="ai_model" list="models" spellcheck="false">
@@ -870,8 +877,9 @@ function fill(st){
   const s = st.settings;
   for (const k of ["watch_folder","organize_into","name_template","date_format","installer_expire_days","settle_seconds","duplicates"]) $("#"+k).value = s[k] ?? "";
   for (const k of ["rename","auto_extract","trash_archive_after_extract","notifications","process_missed_on_start","dry_run","auto_update"]) swSet(k, s[k]);
+  swSet("weekly_summary", s.weekly_summary !== false);
   $("#curVer").textContent = st.version;
-  swSet("ai.enabled", s.ai.enabled); $("#ai_url").value = s.ai.url; $("#ai_model").value = s.ai.model; $("#ai_timeout").value = s.ai.timeout_seconds;
+  swSet("ai.enabled", s.ai.enabled); swSet("ai.pictures_and_videos", s.ai.pictures_and_videos !== false); $("#ai_url").value = s.ai.url; $("#ai_model").value = s.ai.model; $("#ai_timeout").value = s.ai.timeout_seconds;
   swSet("start_at_login", st.autostartEnabled);
   if (!st.autostartSupported){ $("#loginSw").setAttribute("disabled",""); $("#loginNote").textContent = "Not available on this system"; }
   $("#watch_folder").placeholder = st.defaultDownloads;
@@ -885,10 +893,10 @@ function collect(){
     rename: swGet("rename"), name_template: $("#name_template").value, date_format: $("#date_format").value,
     auto_extract: swGet("auto_extract"), trash_archive_after_extract: swGet("trash_archive_after_extract"),
     installer_expire_days: n("installer_expire_days"), duplicates: $("#duplicates").value, settle_seconds: n("settle_seconds"),
-    notifications: swGet("notifications"), process_missed_on_start: swGet("process_missed_on_start"), dry_run: swGet("dry_run"),
+    notifications: swGet("notifications"), weekly_summary: swGet("weekly_summary"), process_missed_on_start: swGet("process_missed_on_start"), dry_run: swGet("dry_run"),
     auto_update: swGet("auto_update"),
     start_at_login: swGet("start_at_login"),
-    ai: { enabled: swGet("ai.enabled"), url: $("#ai_url").value, model: $("#ai_model").value, timeout_seconds: n("ai_timeout") }
+    ai: { enabled: swGet("ai.enabled"), pictures_and_videos: swGet("ai.pictures_and_videos"), url: $("#ai_url").value, model: $("#ai_model").value, timeout_seconds: n("ai_timeout") }
   };
 }
 const snapshot = () => JSON.stringify(collect());
@@ -1028,7 +1036,7 @@ function renderPlan(r){
   const shown = cuItems.slice(0, 600);
   out.innerHTML = `<div class="card">
     <h2>${cuItems.length} loose file${cuItems.length>1?"s":""} · ${fmtSize(size)}</h2>
-    <p class="hint">Here is what would happen. Untick anything you want to leave where it is.${r.aiNote ? " Names are shown without AI; with AI renaming on, documents may get even better names." : ""}</p>
+    <p class="hint">Here is what would happen. Untick anything you want to leave where it is.${r.aiNote ? " Names are shown without AI; with AI renaming on, documents, pictures and videos may get even better names." : ""}</p>
     <div class="stats">
       ${folders.map(([k,n]) => `<span class="stat cyan">${esc(k)} <b>${n}</b></span>`).join("")}
       ${dups ? `<span class="stat amber">Duplicates to ${esc(S.trashName)} <b>${dups}</b></span>` : ""}
@@ -1139,7 +1147,8 @@ $("#testAi").onclick = async () => {
       out.innerHTML = `<div class="result"><div class="box"><div class="k">BEFORE</div><div class="v">scan0001.pdf</div></div>
         <svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
         <div class="box after"><div class="k">AFTER</div><div class="v">${esc(r.name)}</div></div></div>
-        <div class="timing">Model answered in ${(r.ms/1000).toFixed(1)} s on this device · ${esc($("#ai_model").value)}</div>`;
+        <div class="timing">Model answered in ${(r.ms/1000).toFixed(1)} s on this device · ${esc($("#ai_model").value)} · ${r.vision
+          ? "can also name pictures and videos" : "can't see pictures (gemma3 can), so pictures and videos keep normal names"}</div>`;
     } else if (r.reason === "offline"){
       out.innerHTML = `<div class="callout warn"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${esc(r.error)}<br>
         Install Ollama from ollama.com and open it, then run <code>ollama pull gemma3:12b</code>.</div></div>`;

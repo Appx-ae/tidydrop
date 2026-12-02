@@ -47,6 +47,15 @@ class State:
             data["last_run"] = ts
             self._write(data)
 
+    def get(self, key: str, default=None):
+        return self._read().get(key, default)
+
+    def set(self, key: str, value) -> None:
+        with self._lock:
+            data = self._read()
+            data[key] = value
+            self._write(data)
+
     def ignore(self, path: Path) -> None:
         with self._lock:
             data = self._read()

@@ -149,6 +149,7 @@ class Watcher:
                 if now - last_sweep >= SWEEP_EVERY:
                     last_sweep = now
                     self.org.sweep_expired()
+                    self.org.weekly_summary()
             except Exception:
                 log.exception("Unexpected error in the organizer loop")
 

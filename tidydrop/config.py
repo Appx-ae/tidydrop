@@ -35,6 +35,7 @@ DEFAULT_SETTINGS: dict = {
     "duplicates": "trash",         # "trash" or "keep"
     "duplicate_max_mb": 2048,      # bigger files are not checked for duplicates
     "notifications": True,
+    "weekly_summary": True,        # one notification a week: files sorted, duplicates and installers cleared
     "process_missed_on_start": True,
     "auto_update": True,           # install new releases from GitHub automatically
     "ai": {
@@ -42,6 +43,7 @@ DEFAULT_SETTINGS: dict = {
         "url": "http://127.0.0.1:11434",
         "model": "llama3.2",
         "timeout_seconds": 180,  # the first request loads the model, which can take a while
+        "pictures_and_videos": True,  # also name photos, screenshots and videos (needs a model that sees images)
     },
 }
 
