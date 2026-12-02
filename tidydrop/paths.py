@@ -93,5 +93,26 @@ def self_command(*args: str) -> list[str]:
     return [str(exe), "-m", "tidydrop", *args]
 
 
+def mac_bundle(executable: str | None = None) -> Path | None:
+    """'/Applications/TidyDrop.app' when running from inside a Mac app bundle."""
+    exe = Path(executable or sys.executable)
+    bundle = exe.parents[2] if len(exe.parents) > 2 else None
+    if bundle and bundle.suffix == ".app" and exe.parent.name == "MacOS":
+        return bundle
+    return None
+
+
+def launch_command(*args: str) -> list[str]:
+    """How to start another copy of the app (the Settings window).
+
+    On a Mac it goes through Launch Services ('open'), like a click in Finder.
+    Started directly as a child process, macOS (14 and later) won't let the new
+    window take focus, so clicks in it get lost until it finally activates."""
+    bundle = mac_bundle() if sys.platform == "darwin" and FROZEN else None
+    if bundle:
+        return ["/usr/bin/open", "-n", "-a", str(bundle), "--args", *args]
+    return self_command(*args)
+
+
 def launch_self(*args: str) -> None:
-    subprocess.Popen(self_command(*args), cwd=None if FROZEN else str(PROJECT_ROOT))
+    subprocess.Popen(launch_command(*args), cwd=None if FROZEN else str(PROJECT_ROOT))

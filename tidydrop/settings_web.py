@@ -390,6 +390,29 @@ class SettingsApi:
             webbrowser.open(url)
 
 
+def _mac_bring_to_front() -> None:
+    """Make the Settings window the active, focused window, so the first click works."""
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+    except Exception:
+        return
+
+    def activate() -> None:
+        app = AppKit.NSApplication.sharedApplication()
+        try:
+            if hasattr(app, "activate"):  # macOS 14+: the old 'ignoring other apps' request is ignored
+                app.activate()
+            app.activateIgnoringOtherApps_(True)
+            for win in app.windows():
+                if win.isVisible():
+                    win.makeKeyAndOrderFront_(None)
+        except Exception:
+            log.debug("Could not bring the Settings window to the front", exc_info=True)
+
+    AppHelper.callAfter(activate)
+
+
 def run_web_settings(folder: Path, tab: str | None = None) -> bool:
     """Show the window. Returns False if the system web view can't be used."""
     try:
@@ -404,7 +427,9 @@ def run_web_settings(folder: Path, tab: str | None = None) -> bool:
         window = webview.create_window(
             f"{APP_NAME} Settings", html=PAGE, js_api=api,
             width=920, height=640, min_size=(760, 560),
-            background_color="#04060b", on_top=True, text_select=False,
+            # Windows: start in front for a moment. Not on a Mac, where a floating window
+            # of an app that isn't active yet swallows clicks; it is activated instead.
+            background_color="#04060b", on_top=sys.platform == "win32", text_select=False,
         )
     except Exception as exc:
         log.warning("Could not create the Settings window: %s", exc)
@@ -412,14 +437,16 @@ def run_web_settings(folder: Path, tab: str | None = None) -> bool:
     api._window = window
 
     def release_on_top() -> None:
-        # Start in front (the background app is menu-bar only on macOS), then behave normally.
         time.sleep(0.8)
         try:
             window.on_top = False
         except Exception:
             pass
 
-    window.events.shown += lambda *a: threading.Thread(target=release_on_top, daemon=True).start()
+    if sys.platform == "win32":
+        window.events.shown += lambda *a: threading.Thread(target=release_on_top, daemon=True).start()
+    elif sys.platform == "darwin":
+        window.events.shown += lambda *a: _mac_bring_to_front()
     try:
         webview.start(private_mode=True)
     except Exception as exc:
