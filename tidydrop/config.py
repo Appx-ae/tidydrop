@@ -44,6 +44,10 @@ DEFAULT_SETTINGS: dict = {
         "model": "llama3.2",
         "timeout_seconds": 180,  # the first request loads the model, which can take a while
         "pictures_and_videos": True,  # also name photos, screenshots and videos (needs a model that sees images)
+        # PC Bridge (Mac): run the AI on your Windows PC's graphics card. See docs/PCBRIDGE.md.
+        "use_pc_bridge": True,        # used only when PC Bridge is installed and paired
+        "pc_model": "gemma3:12b",     # the model on the PC
+        "mac_fallback": False,        # PC off: use this computer's AI right away instead of waiting
     },
 }
 

@@ -21,7 +21,8 @@ from pathlib import Path
 
 from . import (APP_NAME, COPYRIGHT, LICENSE_ID, LICENSE_NAME, LICENSE_URL, ORIGIN, PROJECT_URL, RELEASES_URL,
                __version__, autostart)
-from .ai import OllamaClient
+from .ai import PCBRIDGE_LINK, PCBRIDGE_URL, OllamaClient, pcbridge_status
+from .organizer import LOCAL_KEEP_ALIVE
 from .config import DEFAULT_SETTINGS, ConfigError, ensure_rules_file, load_config, load_settings, save_settings
 from .journal import Journal
 from .metadata import FileInfo
@@ -189,6 +190,9 @@ class SettingsApi:
                 "timeout_seconds": min(600, max(5, int(ai.get("timeout_seconds", new["ai"]["timeout_seconds"])))),
                 "pictures_and_videos": bool(ai.get("pictures_and_videos",
                                                    new["ai"].get("pictures_and_videos", True))),
+                "use_pc_bridge": bool(ai.get("use_pc_bridge", new["ai"].get("use_pc_bridge", True))),
+                "pc_model": str(ai.get("pc_model") or "").strip() or new["ai"].get("pc_model") or "gemma3:12b",
+                "mac_fallback": bool(ai.get("mac_fallback", new["ai"].get("mac_fallback", False))),
             }
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": f"Please check the number and date fields ({exc})."}
@@ -222,12 +226,29 @@ class SettingsApi:
         except Exception as exc:
             return {"ok": False, "models": [], "error": str(exc)}
 
+    def pcbridge_state(self) -> dict:
+        """Is PC Bridge (the Mac app) installed and paired, and is the PC on?"""
+        status = pcbridge_status(refresh=True)
+        settings, _ = self._settings()
+        waiting = 0
+        try:
+            waiting = len(State(self._folder / "state.json").get("ai_pending") or [])
+        except Exception:
+            pass
+        return {"detected": status is not None, "online": bool(status and status["pc_online"]),
+                "pcName": (status or {}).get("pc_name", ""), "waiting": waiting, "url": PCBRIDGE_URL,
+                "platform": sys.platform, "using": bool((settings.get("ai") or {}).get("use_pc_bridge", True))}
+
     def test_ai_sample(self, url: str, model: str, timeout: int = 180) -> dict:
         url = url or DEFAULT_SETTINGS["ai"]["url"]
-        client = OllamaClient(url, model or DEFAULT_SETTINGS["ai"]["model"], max(5, int(timeout or 180)))
+        via_pc = url.rstrip("/") == PCBRIDGE_URL
+        client = OllamaClient(url, model or DEFAULT_SETTINGS["ai"]["model"], max(5, int(timeout or 180)),
+                              keep_alive=None if via_pc else LOCAL_KEEP_ALIVE)
         try:
             models = client.list_models()
         except Exception:
+            if via_pc:
+                return {"ok": False, "reason": "pcoff", "error": "Your PC is off, or PC Bridge can't reach it right now."}
             return {"ok": False, "reason": "offline", "error": f"Ollama isn't running at {url}."}
         if client.model not in models and f"{client.model}:latest" not in models:
             return {"ok": False, "reason": "missing", "models": models,
@@ -385,7 +406,8 @@ class SettingsApi:
         """Only the official project links can be opened from the page."""
         import webbrowser
 
-        url = {"project": PROJECT_URL, "releases": RELEASES_URL, "license": LICENSE_URL}.get(which)
+        url = {"project": PROJECT_URL, "releases": RELEASES_URL, "license": LICENSE_URL,
+               "pcbridge": PCBRIDGE_LINK}.get(which)
         if url:
             webbrowser.open(url)
 
@@ -529,6 +551,11 @@ svg{flex:none}
 .btn.primary.idle{color:var(--soft);font-weight:500;border-color:var(--line2);
   background:linear-gradient(180deg,rgba(23,32,55,.85),rgba(12,18,32,.9));box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
 .btn.small{padding:5px 10px;font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 10px}
+.chips:empty{display:none}
+.chip{font:12px var(--mono);padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+.chip:hover{color:var(--text);border-color:var(--teal)}
+.chip.on{color:var(--teal);border-color:var(--teal)}
 .btn[disabled]{opacity:.45;pointer-events:none}
 .content{flex:1;min-height:0;overflow:auto;padding:20px 22px 28px}
 .side{height:100vh;min-height:0;overflow:auto}
@@ -853,9 +880,9 @@ select.input option{background:#0b101e;color:var(--text)}
             <button class="sw" role="switch" data-key="ai.pictures_and_videos"></button></div>
           <div class="field"><label for="ai_url">Ollama address</label><input class="input" id="ai_url" spellcheck="false"><span></span></div>
           <div class="field"><label for="ai_model">Model</label>
-            <input class="input" id="ai_model" list="models" spellcheck="false">
+            <input class="input" id="ai_model" spellcheck="false">
             <button class="btn small" id="findModels"><svg width="14" height="14"><use href="#i-refresh"/></svg>Find models</button></div>
-          <datalist id="models"></datalist>
+          <div class="chips" id="modelChips"></div>
           <div class="field"><label for="ai_timeout">Time limit</label>
             <div class="inline"><input class="input num" id="ai_timeout" inputmode="numeric">seconds <span style="color:var(--dim)">(the first request loads the model)</span></div><span></span></div>
           <div style="display:flex;align-items:center;gap:12px;margin-top:6px">
@@ -863,6 +890,23 @@ select.input option{background:#0b101e;color:var(--text)}
             <span id="aiBusy" style="display:none" class="loading"><i></i><i></i><i></i><span style="color:var(--muted);font-size:12px;margin-left:6px">Asking the model</span></span>
           </div>
           <div id="aiOut"></div>
+        </div>
+        <div class="card" id="pcbCard" style="display:none">
+          <div class="row" style="padding-top:0"><div class="txt"><div>Use my PC for AI (PC Bridge)</div>
+            <small id="pcbStatus">Checking your PC...</small></div>
+            <button class="sw" role="switch" data-key="ai.use_pc_bridge"></button></div>
+          <div class="field"><label for="ai_pc_model">Model on the PC</label>
+            <input class="input" id="ai_pc_model" spellcheck="false">
+            <button class="btn small" id="findPcModels"><svg width="14" height="14"><use href="#i-refresh"/></svg>Find models</button></div>
+          <div class="chips" id="pcModelChips"></div>
+          <div class="row"><div class="txt"><div>When the PC is off, use this computer's AI right away</div>
+            <small>Off: downloads are sorted with normal names straight away and get their AI names as soon as the PC is on. Your PC is never woken up just to rename a file.</small></div>
+            <button class="sw" role="switch" data-key="ai.mac_fallback"></button></div>
+        </div>
+        <div class="card" id="pcbTip" style="display:none">
+          <div class="row" style="padding:0;border:0"><div class="txt"><div>Slow computer, or AI too heavy for it?</div>
+            <small>If you also have a Windows PC with an NVIDIA graphics card, the free PC Bridge runs TidyDrop's AI there, so this computer does no AI work at all.</small></div>
+            <button class="btn small" id="getPcb">Get PC Bridge</button></div>
         </div>
       </section>
     </div>
@@ -906,6 +950,7 @@ function fill(st){
   for (const k of ["rename","auto_extract","trash_archive_after_extract","notifications","process_missed_on_start","dry_run","auto_update"]) swSet(k, s[k]);
   swSet("weekly_summary", s.weekly_summary !== false);
   $("#curVer").textContent = st.version;
+  swSet("ai.use_pc_bridge", s.ai.use_pc_bridge !== false); swSet("ai.mac_fallback", !!s.ai.mac_fallback); $("#ai_pc_model").value = s.ai.pc_model || "gemma3:12b";
   swSet("ai.enabled", s.ai.enabled); swSet("ai.pictures_and_videos", s.ai.pictures_and_videos !== false); $("#ai_url").value = s.ai.url; $("#ai_model").value = s.ai.model; $("#ai_timeout").value = s.ai.timeout_seconds;
   swSet("start_at_login", st.autostartEnabled);
   if (!st.autostartSupported){ $("#loginSw").setAttribute("disabled",""); $("#loginNote").textContent = "Not available on this system"; }
@@ -923,7 +968,8 @@ function collect(){
     notifications: swGet("notifications"), weekly_summary: swGet("weekly_summary"), process_missed_on_start: swGet("process_missed_on_start"), dry_run: swGet("dry_run"),
     auto_update: swGet("auto_update"),
     start_at_login: swGet("start_at_login"),
-    ai: { enabled: swGet("ai.enabled"), pictures_and_videos: swGet("ai.pictures_and_videos"), url: $("#ai_url").value, model: $("#ai_model").value, timeout_seconds: n("ai_timeout") }
+    ai: { enabled: swGet("ai.enabled"), pictures_and_videos: swGet("ai.pictures_and_videos"),
+          use_pc_bridge: swGet("ai.use_pc_bridge"), mac_fallback: swGet("ai.mac_fallback"), pc_model: $("#ai_pc_model").value, url: $("#ai_url").value, model: $("#ai_model").value, timeout_seconds: n("ai_timeout") }
   };
 }
 const snapshot = () => JSON.stringify(collect());
@@ -1159,23 +1205,57 @@ $("#updBtn").onclick = async () => {
 };
 
 /* ---------- AI ---------- */
+// Every installed model as a button (a <datalist> only suggested names matching what was already typed).
+function modelChips(box, input, models){
+  const cur = input.value;
+  box.innerHTML = models.map(m => `<button type="button" class="chip${m === cur ? " on" : ""}" data-m="${esc(m)}">${esc(m)}</button>`).join("");
+  box.querySelectorAll(".chip").forEach(b => b.onclick = () => {
+    input.value = b.dataset.m; box.querySelectorAll(".chip").forEach(x => x.classList.toggle("on", x === b)); changed();
+  });
+}
 $("#findModels").onclick = async () => {
   const r = await api("list_models", $("#ai_url").value);
   if (!r.ok){ toast("Can't reach Ollama at " + ($("#ai_url").value || "127.0.0.1:11434") + ". Is it running?", true); return; }
-  $("#models").innerHTML = r.models.map(m => `<option value="${esc(m)}">`).join("");
-  if (!r.models.length) toast("Ollama is running but has no models yet. Run: ollama pull gemma3:12b", true);
-  else { if (!r.models.includes($("#ai_model").value)) { $("#ai_model").value = r.models[0]; changed(); } toast("Found " + r.models.length + " model(s): " + r.models.join(", ")); }
+  modelChips($("#modelChips"), $("#ai_model"), r.models);
+  if (!r.models.length) toast("Ollama is running but has no models yet. Run: ollama pull gemma3:4b", true);
+  else toast("Found " + r.models.length + " model(s). Click one to use it.");
 };
+
+/* PC Bridge: run the AI on the user's Windows PC */
+let PCB = {detected: false};
+function usingPc(){ return PCB.detected && swGet("ai.use_pc_bridge"); }
+async function loadPcBridge(){
+  try { PCB = await api("pcbridge_state"); } catch(e) { PCB = {detected: false}; }
+  $("#pcbCard").style.display = PCB.detected ? "" : "none";
+  $("#pcbTip").style.display = !PCB.detected && PCB.platform === "darwin" ? "" : "none";
+  if (!PCB.detected) return;
+  const waiting = PCB.waiting ? ` ${PCB.waiting} file${PCB.waiting === 1 ? " is" : "s are"} waiting for an AI name.` : "";
+  $("#pcbStatus").textContent = PCB.online
+    ? `Connected to ${PCB.pcName}. Its graphics card does the AI work, not this computer.${waiting}`
+    : `${PCB.pcName} is off right now. New downloads get their AI names as soon as it's on.${waiting}`;
+}
+$("#getPcb").onclick = () => api("open_link", "pcbridge");
+$("#findPcModels").onclick = async () => {
+  const r = await api("list_models", PCB.url);
+  if (!r.ok){ toast("Your PC is off, or PC Bridge can't reach it right now.", true); return; }
+  modelChips($("#pcModelChips"), $("#ai_pc_model"), r.models);
+  toast(r.models.length ? "Found " + r.models.length + " model(s) on your PC. Click one to use it." : "Ollama on your PC has no models yet.", !r.models.length);
+};
+
 $("#testAi").onclick = async () => {
   const out = $("#aiOut"); $("#testAi").setAttribute("disabled",""); $("#aiBusy").style.display = "inline-flex"; out.innerHTML = "";
+  const onPc = usingPc() && PCB.online, model = onPc ? $("#ai_pc_model").value : $("#ai_model").value;
   try {
-    const r = await api("test_ai_sample", $("#ai_url").value, $("#ai_model").value, parseInt($("#ai_timeout").value,10) || 180);
+    const r = await api("test_ai_sample", onPc ? PCB.url : $("#ai_url").value, model, parseInt($("#ai_timeout").value,10) || 180);
     if (r.ok){
       out.innerHTML = `<div class="result"><div class="box"><div class="k">BEFORE</div><div class="v">scan0001.pdf</div></div>
         <svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
         <div class="box after"><div class="k">AFTER</div><div class="v">${esc(r.name)}</div></div></div>
-        <div class="timing">Model answered in ${(r.ms/1000).toFixed(1)} s on this device · ${esc($("#ai_model").value)} · ${r.vision
+        <div class="timing">Model answered in ${(r.ms/1000).toFixed(1)} s ${onPc ? "on " + esc(PCB.pcName) : "on this device"} · ${esc(model)} · ${r.vision
           ? "can also name pictures and videos" : "can't see pictures (gemma3 can), so pictures and videos keep normal names"}</div>`;
+    } else if (r.reason === "pcoff"){
+      out.innerHTML = `<div class="callout warn"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${esc(r.error)}<br>
+        Downloads are still sorted, and get their AI names as soon as the PC is on.</div></div>`;
     } else if (r.reason === "offline"){
       out.innerHTML = `<div class="callout warn"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${esc(r.error)}<br>
         Install Ollama from ollama.com and open it, then run <code>ollama pull gemma3:12b</code>.</div></div>`;
@@ -1194,7 +1274,7 @@ $("#testAi").onclick = async () => {
   S = await api("get_state");
   $("#ver").textContent = "v" + S.version;
   fill(S); saved = snapshot(); changed(); renderActivity(S.activity);
-  $("#cuFolder").textContent = S.watchDisplay; renderUndoBox(S.lastCleanup); loadAbout();
+  $("#cuFolder").textContent = S.watchDisplay; renderUndoBox(S.lastCleanup); loadAbout(); loadPcBridge();
   if (S.initialTab) show(S.initialTab);
   if (S.settingsProblem) toast("settings.yaml has a mistake, showing defaults: " + S.settingsProblem, true);
   setInterval(async () => { if (!document.hidden) renderActivity(await api("get_activity")); }, 8000);

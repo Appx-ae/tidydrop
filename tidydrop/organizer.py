@@ -17,7 +17,7 @@ from typing import Callable
 from send2trash import send2trash
 
 from . import APP_NAME
-from .ai import OllamaClient
+from .ai import PCBRIDGE_URL, OllamaClient, pcbridge_status
 from .archive import ArchiveError, can_extract, extract_archive
 from .classify import decide
 from .config import Config
@@ -33,6 +33,8 @@ from .state import State
 log = logging.getLogger(__name__)
 Notifier = Callable[[str, str], None]
 SUMMARY_EVERY = 7 * 86400
+AI_WAIT_DAYS = 7           # files waiting for the PC's AI longer than this keep their normal name
+LOCAL_KEEP_ALIVE = "60s"   # an AI model on this computer is unloaded a minute after naming a file
 
 
 def _count(n: int, word: str) -> str:
@@ -59,6 +61,7 @@ class Organizer:
         self.notifier = notifier
         self.lock = threading.RLock()
         self._batch: str | None = None  # set while a 'Clean up my Downloads' run is in progress
+        self._naming = False  # naming files that waited for the PC
         self.dupes = self._make_dupes(cfg)
 
     # ----------------------------------------------------------- setup
@@ -128,34 +131,158 @@ class Organizer:
         rel = self._rel(folder)
         return rel if rel and rel != "." else folder.name
 
-    def _ai_title(self, info: FileInfo) -> str | None:
+    # ----------------------------------------------------------- AI names
+    def _ai_kind(self, info: FileInfo) -> str | None:
+        """What the AI would look at for this file ('scan', 'text', 'picture', 'video'), or None."""
+        ai = self.cfg.settings.get("ai") or {}
+        ext = info.ext.lower()
+        if ext == "pdf" and looks_scanned(info.text):
+            return "scan"
+        if info.text.strip():
+            return "text"
+        # Pictures and videos: only when the name came from a camera, phone or browser.
+        if (ext in IMAGE_EXTS or ext in VIDEO_EXTS) and ai.get("pictures_and_videos", True) \
+                and is_generic_media_name(info.stem):
+            return "video" if ext in VIDEO_EXTS else "picture"
+        return None
+
+    def _ai_client(self) -> tuple[OllamaClient | None, bool]:
+        """(client, via_pc). The client is None when AI renaming is off, or when the PC
+        (through PC Bridge) is off and the file should wait for it."""
         ai = self.cfg.settings.get("ai") or {}
         if not ai.get("enabled"):
-            return None
-        client = OllamaClient(
-            str(ai.get("url") or "http://127.0.0.1:11434"),
-            str(ai.get("model") or "llama3.2"),
-            float(ai.get("timeout_seconds") or 60),
-        )
-        kind = info.ext.lower()
-        if kind == "pdf" and looks_scanned(info.text) and client.can_see_images():
-            page = pdf_page_picture(info.path)  # a scan: read the page picture instead
-            if page:
-                return client.suggest_picture_title(info.name, info.source_domain, page, kind="scan")
-        if info.text.strip():
-            return client.suggest_title(info.name, info.source_domain, info.category, info.text)
+            return None, False
+        timeout = float(ai.get("timeout_seconds") or 60)
+        if ai.get("use_pc_bridge", True):
+            status = pcbridge_status()
+            if status is not None:
+                if status["pc_online"]:
+                    return OllamaClient(PCBRIDGE_URL, str(ai.get("pc_model") or "gemma3:12b"), timeout), True
+                if not ai.get("mac_fallback", False):
+                    return None, True
+        return OllamaClient(str(ai.get("url") or "http://127.0.0.1:11434"), str(ai.get("model") or "llama3.2"),
+                            timeout, keep_alive=LOCAL_KEEP_ALIVE), False
 
-        # Pictures and videos: only when the name came from a camera, phone or browser.
-        is_picture, is_video = kind in IMAGE_EXTS, kind in VIDEO_EXTS
-        if not (is_picture or is_video) or not ai.get("pictures_and_videos", True):
+    def _ask_ai(self, info: FileInfo, client: OllamaClient, kind: str) -> str | None:
+        if kind == "scan":
+            page = pdf_page_picture(info.path) if client.can_see_images() else None
+            if page:  # a scan: read the page picture
+                return client.suggest_picture_title(info.name, info.source_domain, page, kind="scan")
+            if info.text.strip() and not client.unreachable:
+                return client.suggest_title(info.name, info.source_domain, info.category, info.text)
             return None
-        if not is_generic_media_name(info.stem) or not client.can_see_images():
+        if kind == "text":
+            return client.suggest_title(info.name, info.source_domain, info.category, info.text)
+        if not client.can_see_images():
             return None
-        picture = video_frame(info.path, info.duration) if is_video else picture_preview(info.path)
+        picture = video_frame(info.path, info.duration) if kind == "video" else picture_preview(info.path)
         if not picture:
             return None
-        return client.suggest_picture_title(info.name, info.source_domain, picture,
-                                            kind="video" if is_video else "picture")
+        return client.suggest_picture_title(info.name, info.source_domain, picture, kind=kind)
+
+    def _ai_title(self, info: FileInfo) -> tuple[str | None, bool]:
+        """(AI title or None, wait_for_pc). wait_for_pc: name it later, when the PC is on."""
+        kind = self._ai_kind(info)
+        if kind is None:
+            return None, False
+        client, via_pc = self._ai_client()
+        if client is None:
+            return None, via_pc
+        title = self._ask_ai(info, client, kind)
+        if title is None and via_pc and client.unreachable:
+            return None, True  # the PC went off just now
+        return title, False
+
+    def _wait_for_pc(self, path: Path) -> None:
+        with self.lock:
+            waiting = [e for e in (self.state.get("ai_pending") or []) if e.get("path") != str(path)]
+            waiting.append({"path": str(path), "ts": time.time(), "tries": 0})
+            self.state.set("ai_pending", waiting[-500:])
+        log.info("'%s' will get its AI name when the PC is on", path.name)
+
+    def waiting_for_pc(self) -> int:
+        return len(self.state.get("ai_pending") or [])
+
+    def start_naming_waiting_files(self) -> None:
+        """In the background: name files that waited for the PC, if the PC is on now."""
+        if self.state.get("ai_pending") and not getattr(self, "_naming", False):
+            self._naming = True
+            threading.Thread(target=self._name_waiting_guarded, daemon=True, name="ai-waiting").start()
+
+    def _name_waiting_guarded(self) -> None:
+        try:
+            self.name_waiting_files()
+        except Exception:
+            log.exception("Naming waiting files failed")
+        finally:
+            self._naming = False
+
+    def name_waiting_files(self, now: float | None = None) -> list[str]:
+        """Give files that waited for the PC their AI names, now that it's on. Returns the new names."""
+        waiting = list(self.state.get("ai_pending") or [])
+        if not waiting:
+            return []
+        ai = self.cfg.settings.get("ai") or {}
+        if not ai.get("enabled") or not ai.get("use_pc_bridge", True):
+            self.state.set("ai_pending", [])  # AI renaming (or the PC) was switched off: nothing to wait for
+            return []
+        status = pcbridge_status(refresh=True)
+        if not status or not status["pc_online"]:
+            return []
+        now = time.time() if now is None else now
+        client = OllamaClient(PCBRIDGE_URL, str(ai.get("pc_model") or "gemma3:12b"),
+                              float(ai.get("timeout_seconds") or 60))
+        handled: set[str] = set()
+        retry: dict[str, dict] = {}
+        named: list[str] = []
+        for entry in waiting:
+            path = Path(str(entry.get("path") or ""))
+            if now - float(entry.get("ts") or 0) > AI_WAIT_DAYS * 86400 or not path.is_file():
+                handled.add(str(path))  # too old, or the user moved/renamed/deleted it: leave it alone
+                continue
+            info = gather(path, self.cfg)
+            kind = self._ai_kind(info)
+            title = self._ask_ai(info, client, kind) if kind else None
+            if title is None:
+                if client.unreachable:
+                    break  # the PC went off again: the rest keep waiting
+                handled.add(str(path))
+                continue
+            decision = decide(info, self.cfg)
+            new_name = build_filename(info, decision.template, self.cfg.settings.get("date_format") or "%Y-%m-%d",
+                                      title)
+            handled.add(str(path))
+            if new_name == path.name:
+                continue
+            with self.lock:
+                if not path.is_file():
+                    continue
+                target = unique_path(path.parent, new_name)
+                try:
+                    path.rename(target)
+                except OSError as exc:  # open in another app: try again later
+                    tries = int(entry.get("tries") or 0) + 1
+                    if tries < 5:
+                        retry[str(path)] = {**entry, "tries": tries}
+                    log.info("Couldn't give '%s' its AI name yet: %s", path.name, exc)
+                    continue
+                self.dupes.remove(path)
+                self.dupes.add(target, info.size)
+                self._record({
+                    "file": path.name, "rule": "AI name from your PC",
+                    "summary": f"Renamed by your PC's AI -> {self._rel(target)}",
+                    "ops": [{"op": "move", "src": str(path), "dst": str(target)}],
+                })
+            log.info("AI name from the PC: '%s' -> '%s'", path.name, target.name)
+            named.append(target.name)
+        with self.lock:  # files that arrived meanwhile stay on the list
+            current = self.state.get("ai_pending") or []
+            kept = [e for e in current if str(e.get("path")) not in handled]
+            self.state.set("ai_pending", [retry.get(str(e.get("path")), e) for e in kept])
+        if named:
+            shown = ", ".join(named[:3]) + (f" and {len(named) - 3} more" if len(named) > 3 else "")
+            self.notify(f"Your PC named {_count(len(named), 'file')}", shown)
+        return named
 
     # ----------------------------------------------------------- the pipeline
     def process(self, path: Path, quiet: bool = False) -> str | None:
@@ -195,9 +322,11 @@ class Organizer:
                     return message
                 unzip_problem = "Could not unzip it, so it was moved as is"
 
+            wait_for_pc = False
             if decision.rename:
+                ai_title, wait_for_pc = self._ai_title(info)
                 new_name = build_filename(info, decision.template, settings.get("date_format") or "%Y-%m-%d",
-                                          self._ai_title(info))
+                                          ai_title)
             else:
                 new_name = sanitize_filename(path.name)
             target = unique_path(dest_dir, new_name)
@@ -228,6 +357,9 @@ class Organizer:
             if decision.expire_days:
                 action["expire_at"] = time.time() + decision.expire_days * 86400
             self._record(action)
+            if wait_for_pc:
+                self._wait_for_pc(target)
+                lines.append("Gets its AI name when your PC is on")
             return self._done(f"'{path.name}' -> {self._rel(target)}", quiet,
                               f"{'Renamed and sorted' if renamed else 'Sorted'}: {path.name}", "\n".join(lines))
 

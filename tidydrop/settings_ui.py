@@ -307,6 +307,7 @@ def _run_tk_settings(folder: Path | None = None) -> None:
                 "dry_run": bool(v_dry.get()),
             })
             new["ai"] = {
+                **(new.get("ai") or {}),  # keeps settings this window doesn't show (PC Bridge)
                 "enabled": bool(v_ai_on.get()),
                 "url": v_ai_url.get().strip() or DEFAULT_SETTINGS["ai"]["url"],
                 "model": v_ai_model.get().strip() or DEFAULT_SETTINGS["ai"]["model"],

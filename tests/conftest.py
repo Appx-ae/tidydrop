@@ -61,6 +61,12 @@ class Env:
         return sorted(p.relative_to(self.downloads).as_posix() for p in self.downloads.rglob("*") if p.is_file())
 
 
+@pytest.fixture(autouse=True)
+def _no_real_pc_bridge(monkeypatch):
+    """Tests never talk to a real PC Bridge on this computer (tests that need one start a fake)."""
+    monkeypatch.setattr(organizer_mod, "pcbridge_status", lambda *a, **k: None)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch) -> Env:
     e = Env(tmp_path)

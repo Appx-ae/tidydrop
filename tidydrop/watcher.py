@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 GIVE_UP_AFTER = 600        # seconds a file may stay locked before we stop trying
 RESCAN_EVERY = 30          # safety net for missed file-system events
 SWEEP_EVERY = 3600         # expire old installers etc.
+WAITING_EVERY = 300        # is the PC on again? (files waiting for its AI name)
 
 
 class _Handler(FileSystemEventHandler):
@@ -130,6 +131,7 @@ class Watcher:
     # ----------------------------------------------------------- main loop
     def _loop(self) -> None:
         last_cfg = last_scan = last_save = 0.0
+        last_waiting = time.monotonic() - WAITING_EVERY + 60  # first look a minute after start
         last_sweep = time.monotonic() - SWEEP_EVERY + 30  # first sweep 30 s after start
         while not self._stop.wait(1.0):
             now = time.monotonic()
@@ -146,6 +148,9 @@ class Watcher:
                     last_scan = now
                     self._queue_existing(newer_than=max(self._started_wall, time.time() - 3600))
                 self._process_ready(now)
+                if now - last_waiting >= WAITING_EVERY:
+                    last_waiting = now
+                    self.org.start_naming_waiting_files()  # files waiting for the PC's AI, if it's on now
                 if now - last_sweep >= SWEEP_EVERY:
                     last_sweep = now
                     self.org.sweep_expired()
