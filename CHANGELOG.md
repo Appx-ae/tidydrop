@@ -2,6 +2,21 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [1.2.1] - 2026-12-02
+
+### Fixed
+- **Updates work again after the project moved** to [Appx-ae/tidydrop](https://github.com/Appx-ae/tidydrop).
+  Copies on v1.2.0 and older only accept downloads from the old address and must be reinstalled
+  once by hand; from 1.2.1 on, updates come from the new address (the old one is also accepted),
+  and every update must still match the release's signed fingerprints.
+- **macOS: the Settings window ignored clicks** until it finally became active. It is now opened
+  the way Finder opens apps, so macOS gives it focus and the first click works.
+
+### Changed
+- All links point to https://github.com/Appx-ae/tidydrop.
+- `scripts/build_mac.sh` deletes the loose `dist/TidyDrop.app` and `build/` after making the disk
+  image, so macOS never lists a second TidyDrop; `--install` installs the build into /Applications.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added
