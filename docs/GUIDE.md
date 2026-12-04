@@ -21,10 +21,11 @@ TidyDrop keeps your `Downloads` folder permanently clean without needing Termina
 
 If you want to watch what TidyDrop would do before moving any files:
 
-1. Click the TidyDrop icon in your menu bar / system tray.
-2. Turn on **Preview mode**.
-3. Open **Settings → Activity log** to see every planned rename and destination folder.
-4. Once you are happy with the results, turn off **Preview mode** to let TidyDrop organize automatically.
+1. Click the TidyDrop icon in your menu bar / system tray and turn on **Preview mode**, or choose **Preview** under **Mode** at the bottom of the Settings sidebar.
+2. Open **Settings → Activity log**. Each new download shows as an amber **preview** row with the name and folder it would get. Nothing is moved.
+3. Once you are happy with the results, choose **Auto** (or turn off **Preview mode** in the tray). Files previewed in the last hour are then sorted within a minute; for older ones use **Settings → Clean up**.
+
+To see what TidyDrop is doing right now, open **Settings → Live**: files waiting to finish downloading, the file being sorted, and everything sorted today.
 
 ## 3. Undo any move
 
@@ -34,6 +35,6 @@ Changed your mind about a file?
 
 ## 4. Pause or uninstall anytime
 
-- **Pause temporarily:** Click the tray icon → **Pause**.
+- **Pause temporarily:** Click the tray icon → **Pause**, or choose **Pause** under **Mode** in the Settings sidebar. New downloads wait until you choose **Auto**.
 - **Uninstall on macOS:** Quit TidyDrop from the menu bar and drag `TidyDrop.app` from Applications to Trash.
 - **Uninstall on Windows:** Open **Settings → Apps → Installed apps → TidyDrop → Uninstall**.

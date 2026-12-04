@@ -2,6 +2,29 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **New Settings window** in the glass design, with no standard title bar on macOS. The first click
+  works even while the window is in the background.
+- **Overview**: where your downloads go, this week's numbers and why each file went where.
+- **Live**: files settling, the file being sorted right now and its step, and everything sorted
+  today with Undo. The Settings sidebar shows the counts.
+- **Mode switch in the Settings sidebar**: Auto, Preview or Pause, shared with the tray menu.
+- **Rule builder** (Settings > Rules): add, change, reorder, delete and test rules without editing
+  YAML. Saving replaces only the `rules:` list in `rules.yaml` and keeps a `rules.yaml.bak`.
+- **Clean up in four steps**: scan, preview, choose, clean up.
+- **Preview mode rows**: in Preview mode each new download appears in the Activity log as an amber
+  preview row with the name and folder it would get.
+
+### Fixed
+- In Preview mode the same file was reported again every 30 seconds for up to an hour. Each file
+  is now reported once, and sorted when Preview mode is turned off (if it arrived in the last hour).
+- `--tab overview` and `--tab live` opened the default page instead.
+
+### Changed
+- The duplicate index is built faster (about 0.7 s instead of 1.0 s for 85,000 files).
+
 ## [1.2.1] - 2026-12-02
 
 ### Fixed
