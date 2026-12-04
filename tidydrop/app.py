@@ -46,7 +46,7 @@ def _setup_logging(folder: Path, verbose: bool) -> None:
 def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="tidydrop", description=f"{APP_NAME} - keeps Downloads tidy.")
     parser.add_argument("--settings", action="store_true", help="open the Settings window")
-    parser.add_argument("--tab", choices=["overview", "activity", "cleanup", "general", "ai", "about"],
+    parser.add_argument("--tab", choices=["overview", "live", "activity", "cleanup", "general", "ai", "about"],
                         help="with --settings: the page to open on")
     parser.add_argument("--once", action="store_true", help="organize files already in Downloads, then exit")
     parser.add_argument("--dry-run", action="store_true", help="with --once: only show what would happen")

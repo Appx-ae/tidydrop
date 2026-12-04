@@ -73,6 +73,9 @@ class Organizer:
         self.notifier = notifier
         self.lock = threading.RLock()
         self._batch: str | None = None  # set while a 'Clean up my Downloads' run is in progress
+        # The file being handled right now and its step, for the Settings window's Live page.
+        self.current: dict | None = None
+        self.on_step: Callable[[], None] | None = None
         self.dupes = self._make_dupes(cfg)
 
     # ----------------------------------------------------------- setup
@@ -172,22 +175,41 @@ class Organizer:
                                             kind="video" if is_video else "picture")
 
     # ----------------------------------------------------------- the pipeline
+    def _step(self, path: Path, step: str, dest: str = "") -> None:
+        """Note what is happening to a file: inspect, name, unzip or sort."""
+        self.current = {"name": path.name, "step": step, "dest": dest,
+                        "ai": bool((self.cfg.settings.get("ai") or {}).get("enabled"))}
+        if self.on_step:
+            self.on_step()
+
     def process(self, path: Path, quiet: bool = False) -> str | None:
         """Organize one file. Returns a short description, or None if the file
         isn't ours to touch. A locked file raises PermissionError (retry later)."""
+        try:
+            return self._process(path, quiet)
+        finally:
+            if self.current is not None:
+                self.current = None
+                if self.on_step:
+                    self.on_step()
+
+    def _process(self, path: Path, quiet: bool) -> str | None:
         with self.lock:
             if not self.is_candidate(path):
                 return None
             settings = self.cfg.settings
             dry = bool(settings.get("dry_run"))
+            self._step(path, "inspect")
             info = gather(path, self.cfg)
             decision = decide(info, self.cfg)
             dest_dir = self.cfg.organize_root / decision.dest
+            dest_label = self._folder_label(dest_dir)
 
             if settings.get("duplicates", "trash") == "trash":
                 original = self.dupes.find(path, info.size)
                 if original is not None:
                     where = self._rel(original)
+                    self._step(path, "sort", TRASH_NAME)
                     if dry:
                         return self._preview(f"Would remove '{path.name}' - it's a copy of {where}", quiet,
                                              f"Duplicate: {path.name}",
@@ -204,12 +226,14 @@ class Organizer:
 
             unzip_problem = None
             if settings.get("auto_extract", True) and can_extract(path):
+                self._step(path, "unzip", dest_label)
                 message = self._extract(path, info, dest_dir, dry, quiet)
                 if message:
                     return message
                 unzip_problem = "Could not unzip it, so it was moved as is"
 
             if decision.rename:
+                self._step(path, "name", dest_label)
                 new_name = build_filename(info, decision.template, settings.get("date_format") or "%Y-%m-%d",
                                           self._ai_title(info))
             else:
@@ -230,6 +254,7 @@ class Organizer:
                                      f"Preview: {path.name}", "Would be " + "\n".join(lines).replace(
                                          "Renamed to:", "renamed to:", 1).replace("Moved to:", "moved to:", 1))
 
+            self._step(path, "sort", dest_label)
             dest_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(str(path), str(target))
             self.dupes.add(target, info.size)

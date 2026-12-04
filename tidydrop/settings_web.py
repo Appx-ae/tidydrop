@@ -9,6 +9,7 @@ about how files are organized, stored or logged changes here.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import os
 import socket
@@ -72,6 +73,7 @@ class SettingsApi:
         self._window = None
         self._progress = {"phase": "idle", "done": 0, "total": 0}
         self._scanned = None  # the organizer of the last scan, with its duplicate index already built
+        self._running, self._running_at = False, -10.0
         self._initial_tab: str | None = None
 
     # ------------------------------------------------------------ reading
@@ -100,7 +102,8 @@ class SettingsApi:
             "trashName": TRASH_NAME,
             "defaultDownloads": str(default_downloads_dir()),
             "watchDisplay": _home_short(watch),
-            "running": _app_running(),
+            "running": (running := _app_running()),
+            "paused": running and bool(self._state.get("paused")),  # left over from a stopped app: ignore
             "autostartSupported": autostart.is_supported(),
             "autostartEnabled": autostart.is_enabled(),
             "activity": self.get_activity(),
@@ -290,6 +293,46 @@ class SettingsApi:
             return {"ok": True, "message": self._organizer().undo_batch(batch)}
         except ConfigError as exc:
             return {"ok": False, "message": f"Fix rules.yaml first: {exc}"}
+
+    # ------------------------------------------------------------ live status, pause, preview mode
+    def get_live(self) -> dict:
+        """What the background app is doing right now, from the live.json it writes. A file left
+        behind by an app that is not running is ignored."""
+        now = time.monotonic()
+        if now - self._running_at > 2:  # the running check opens a socket: at most every 2 s
+            self._running, self._running_at = _app_running(), now
+        if not self._running:
+            return {"running": False, "paused": False, "pending": [], "current": None}
+        try:
+            data = json.loads((self._folder / "live.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data.setdefault("pending", [])
+        data.setdefault("current", None)
+        data["paused"] = bool(self._state.get("paused"))  # the window may have just changed it
+        return {**data, "running": True}
+
+    def set_paused(self, paused: bool) -> dict:
+        """Pause or resume the background app. It reads the flag every second."""
+        if not _app_running():
+            return {"ok": False, "error": f"{APP_NAME} is not running, so there is nothing to pause."}
+        self._state.set("paused", bool(paused))
+        return {"ok": True, "paused": bool(paused)}
+
+    def set_dry_run(self, on: bool) -> dict:
+        """Preview mode on or off at once, like the tray's menu item. The background app reloads
+        settings within 2 seconds."""
+        settings, problem = self._settings()
+        if problem:
+            return {"ok": False, "error": f"Fix settings.yaml first: {problem}"}
+        settings["dry_run"] = bool(on)
+        try:
+            save_settings(settings, self._folder)
+        except (OSError, ConfigError) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "dryRun": bool(on)}
 
     def get_summary(self, now: float | None = None) -> dict:
         """The Overview numbers: what TidyDrop did today and in the last 7 days, counted from the
@@ -710,6 +753,7 @@ body::after{right:-110px;bottom:-170px;--s:2;animation-delay:-7s;background:radi
 .status.amber{color:var(--amber-text)} .status.amber .dot{background:var(--amber)} .status.amber .dot::after{display:none}
 .status.rose{color:var(--rose-text)} .status.rose .dot{background:var(--rose)} .status.rose .dot::after{display:none}
 .grow{flex:1}
+[hidden]{display:none !important}  /* hidden always wins over a display rule */
 .btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:var(--r-control);
   font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;background:var(--glass-2);
   box-shadow:inset 0 0 0 1px var(--line2),inset 0 1px 0 rgba(255,255,255,.14);
@@ -962,6 +1006,63 @@ select.input option{background:var(--solid);color:var(--text)}
 @container (max-width:600px){ .gauges{grid-template-columns:repeat(2,minmax(0,1fr))} }
 #p-overview{container-type:inline-size}
 
+/* ---------- Live, the mode control and the paused state ---------- */
+.status.grey{color:var(--soft)} .status.grey .dot{background:var(--grey)} .status.grey .dot::after{display:none}
+.ov-status.grey{color:var(--soft)}
+.flow.paused .node::before{animation:none}
+.nav-sub{display:flex;flex-direction:column;gap:3px;margin:-2px 0 4px 39px;font-size:11.5px;color:var(--muted)}
+.nav-sub div{display:flex;justify-content:space-between;padding-right:12px}
+.nav-sub b{font:600 11.5px var(--mono);color:var(--text)}
+.mode{display:flex;flex-direction:column;gap:7px;margin:auto 0 12px}
+.mode small{font-size:11px;line-height:1.35;color:var(--muted);min-height:15px}
+.mode + .safe{margin-top:0}
+.seg{position:relative;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));padding:3px;border-radius:var(--r-pill);background:var(--well)}
+.seg::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:var(--r-pill);
+  background:var(--seg,rgba(46,211,183,.42));transform:translateX(calc(var(--i) * 100%));transition:transform .5s var(--spring),background .3s}
+.seg button{all:unset;position:relative;cursor:pointer;height:28px;text-align:center;font-size:12px;font-weight:500;color:#fff}
+.seg button[aria-pressed="true"]{font-weight:700}
+.seg button[aria-disabled="true"]{opacity:.4;cursor:default}
+.seg.preview{--seg:rgba(245,166,35,.42)} .seg.paused{--seg:rgba(255,255,255,.22)}
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.lane{padding:12px;display:flex;flex-direction:column;gap:8px;border-radius:22px;background:rgba(255,255,255,.04);min-height:260px;min-width:0}
+.lane > header{display:flex;justify-content:space-between;align-items:center;height:22px;padding:0 4px;font-size:13px;font-weight:700}
+.lane > header span{font-size:11px;font-weight:500;padding:2px 8px;border-radius:var(--r-pill);background:var(--glass-3)}
+.lane > footer{margin-top:auto;padding:4px 4px 0;font-size:11px;line-height:1.4;color:var(--muted)}
+.lane .none{padding:18px 4px;text-align:center;font-size:12px;color:var(--muted)}
+.job{padding:12px;border-radius:var(--r-card);background:var(--glass-2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.09);
+  display:flex;flex-direction:column;gap:8px;transition:transform .45s var(--spring)}
+.job:hover{transform:translateY(-2px)}
+.job header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.job header > :last-child{flex:none;white-space:nowrap;font:700 12px/16px var(--mono)}
+.job .name{flex:1;min-width:0;font:700 12px/16px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job .note{font-size:11px;line-height:14px;color:var(--muted)}
+.job .to{font-size:11px;font-weight:600;color:var(--teal);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job .to.amber{color:var(--amber-text)}
+.job .row2{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.pop{animation:pop .5s var(--spring-soft)}
+@keyframes pop{0%{opacity:0;transform:translateY(-10px) scale(.94)}60%{opacity:1;transform:translateY(1px) scale(1.01)}100%{transform:none}}
+/* Thin bar: the fill grows with scaleX, the moving light is its own layer (translateX). */
+.tbar{display:block;height:5px;border-radius:3px;background:var(--track);overflow:hidden}
+.tbar b{display:block;position:relative;height:100%;width:100%;overflow:hidden;background:var(--pipe,var(--teal));transform:scaleX(var(--f,0));transform-origin:0 50%;
+  transition:transform 1s linear}
+.tbar.wait b{background:rgba(255,255,255,.6)}
+.tbar.run b::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(232,251,255,.85),transparent);
+  transform:translateX(-100%);will-change:transform;animation:sweep 1.4s linear infinite}
+.preview-mode .tbar b{--pipe:var(--amber)}
+.stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.stage{display:flex;flex-direction:column;gap:5px;font-size:10.5px;color:var(--muted)}
+.stage .tbar{height:4px}
+.stage.done,.stage.now{color:var(--text)} .stage.now{font-weight:700}
+.feed{display:flex;flex-direction:column;gap:9px}
+.feed div{display:flex;align-items:center;gap:10px;font-size:12.5px;min-width:0}
+.feed div::before{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:var(--c,var(--teal))}
+.feed b{font:700 12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}
+.feed span{flex:1;min-width:0;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.feed time{font-size:11.5px;color:var(--muted);white-space:nowrap}
+@container (max-width:640px){ .lanes{grid-template-columns:minmax(0,1fr)} .lane{min-height:0} }
+#p-live{container-type:inline-size}
+.lane > div[id]{display:flex;flex-direction:column;gap:8px}
+
 /* ---------- toast (floats over the page, so it is solid) ---------- */
 .toast{position:fixed;right:20px;bottom:20px;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;
   font-size:13px;background:var(--solid);color:var(--teal-text);
@@ -980,7 +1081,8 @@ select.input option{background:var(--solid);color:var(--text)}
 @media (prefers-reduced-motion:reduce){
   body::before,body::after,.app::before,.dot::after,.page.on,.bar-fill::after,.loading i{animation:none}
   .btn,.nav button,.sw::after,.toast,.bar-fill,.item,.cu-row,.chip,.slot,.check,.check i{transition:none}
-  .chip.new,.node::before{animation:none}
+  .chip.new,.node::before,.tbar.run b::after,.pop{animation:none}
+  .tbar b,.job,.seg::before{transition:none}
 }
 </style></head>
 <body>
@@ -990,6 +1092,7 @@ select.input option{background:var(--solid);color:var(--text)}
   </defs>
   <symbol id="i-mark" viewBox="0 0 24 24"><path d="M3.5 8.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="url(#g)" stroke-width="1.75" stroke-linejoin="round"/><path d="M12 10.5v5m-2.3-2.2L12 15.6l2.3-2.3" fill="none" stroke="url(#g)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 17 4-5"/><circle cx="12" cy="17" r="1"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".9"/><circle cx="4" cy="12" r=".9"/><circle cx="4" cy="18" r=".9"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
   <symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/><path d="m10 14 1.2-4h1.6L14 14m-3.4-1.3h2.8"/></symbol>
@@ -1015,12 +1118,18 @@ select.input option{background:var(--solid);color:var(--text)}
     </div>
     <nav class="nav">
       <button data-tab="overview" class="on"><svg width="17" height="17"><use href="#i-gauge"/></svg>Overview</button>
+      <button data-tab="live"><svg width="17" height="17"><use href="#i-pulse"/></svg>Live</button>
+      <div class="nav-sub" id="liveSub" hidden></div>
       <button data-tab="activity"><svg width="17" height="17"><use href="#i-list"/></svg>Activity log<span class="count" id="count">0</span></button>
       <button data-tab="cleanup"><svg width="17" height="17"><use href="#i-sparkle"/></svg>Clean up</button>
       <button data-tab="general"><svg width="17" height="17"><use href="#i-sliders"/></svg>General</button>
       <button data-tab="ai"><svg width="17" height="17"><use href="#i-chip"/></svg>AI renaming<span class="tag">LOCAL</span></button>
       <button data-tab="about"><svg width="17" height="17"><use href="#i-info"/></svg>About</button>
     </nav>
+    <div class="mode"><span class="label">Mode</span>
+      <div class="seg" id="modeSeg" style="--n:3;--i:0" role="group" aria-label="Mode">
+        <button data-mode="auto" aria-pressed="true">Auto</button><button data-mode="preview" aria-pressed="false">Preview</button><button data-mode="pause" aria-pressed="false">Pause</button></div>
+      <small id="modeNote"></small></div>
     <div class="safe">
       <div class="k">SAFETY GUARANTEE</div>
       <div class="t">Trash-Only + Full Undo</div>
@@ -1055,6 +1164,20 @@ select.input option{background:var(--solid);color:var(--text)}
         <div class="gauges" id="ovGauges"></div>
         <div class="card"><h2>Why each file went where</h2><p class="hint">The newest files TidyDrop sorted, and the reason for each.</p>
           <div id="ovWhy"></div></div>
+      </section>
+
+      <!-- ================= Live ================= -->
+      <section class="page" id="p-live">
+        <div class="head"><div><h1>Live</h1><p class="sub" id="lvSub">What is arriving, being sorted, and done.</p></div></div>
+        <div class="callout warn" id="lvOff" hidden style="margin:0 0 14px"><svg width="18" height="18"><use href="#i-alert"/></svg>
+          <div>TidyDrop is not running, so nothing is being watched. Open it from Applications or the Start menu.</div></div>
+        <div class="lanes" id="lvLanes">
+          <div class="lane"><header>Settling<span id="lvSetN">0</span></header><div id="lvSet"></div><footer id="lvSetFoot"></footer></div>
+          <div class="lane"><header>Sorting<span id="lvSortN">0</span></header><div id="lvSort"></div><footer id="lvSortFoot"></footer></div>
+          <div class="lane"><header>Sorted today<span id="lvDoneN">0</span></header><div id="lvDone" class="feed-cards"></div>
+            <footer>Undo puts a file back exactly where it was.</footer></div>
+        </div>
+        <div class="card"><h2>Just happened</h2><p class="hint">Since this window opened, plus the latest from the activity log.</p><div class="feed" id="lvFeed"></div></div>
       </section>
 
       <!-- ================= Activity ================= -->
@@ -1245,6 +1368,7 @@ function show(tab){
   $$(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + tab));
   try { localStorage.setItem("tab", tab); } catch(e) {}
   if (tab === "overview" && S){ requestAnimationFrame(layoutFlow); loadSummary(); }
+  if (tab === "live" && S){ renderLive(); pollLive(); }
   else if (typeof OV !== "undefined"){ OV.anims.forEach(a => a.cancel()); OV.anims = []; }
 }
 
@@ -1301,7 +1425,9 @@ function status(){
   const el = $("#status"), txt = $("#statusText");
   el.classList.remove("teal","amber","rose");
   if (!S) return;
+  el.classList.remove("grey");
   if (!S.running){ el.classList.add("rose"); txt.textContent = "NOT RUNNING"; el.title = "Open TidyDrop from the Start menu / Applications to start sorting"; }
+  else if (LV.data && LV.data.paused){ el.classList.add("grey"); txt.textContent = "PAUSED"; el.title = "New downloads wait until you choose Auto"; }
   else if (swGet("dry_run")){ el.classList.add("amber"); txt.textContent = "PREVIEW MODE (DRY RUN)"; el.title = "Files are not moved, only logged"; }
   else { el.classList.add("teal"); txt.textContent = "WATCHING " + S.watchDisplay; el.title = ""; }
   renderOverview();
@@ -1325,7 +1451,7 @@ function ago(ts){
 const BADGE = {moved:["sorted",""], unzipped:["safe unzip","zip"], duplicate:["duplicate","dup"], expired:["expired","exp"]};
 function renderActivity(items){
   $("#count").textContent = items.filter(i => !i.undone).length;
-  ovActivity(items);
+  ovActivity(items); lvActivity(items);
   const list = $("#list");
   if (!items.length){
     list.innerHTML = `<div class="card empty"><div class="ic"><svg width="26" height="26"><use href="#i-mark"/></svg></div>
@@ -1635,16 +1761,17 @@ cuBuildPicture(); cuRender();
    and the list from the activity log. Nothing here is sample data. */
 const OV = {mode: "", summary: "", why: "", keep: "", anims: []};
 const ovVisible = () => $("#p-overview").classList.contains("on");
-function ovMode(){ return !S || !S.running ? "stopped" : swGet("dry_run") ? "preview" : "watching"; }
+function ovMode(){ return !S || !S.running ? "stopped" : LV.data && LV.data.paused ? "paused" : swGet("dry_run") ? "preview" : "watching"; }
 function renderOverview(){
   if (!S) return;
   const mode = ovMode(), set = S.settings || {}, tn = S.trashName;
   $("#ovFolder").textContent = S.watchDisplay;
   $("#ovFolderName").textContent = S.watchDisplay.split(/[\\/]/).filter(Boolean).pop() || S.watchDisplay;
   const st = $("#ovStatus");
-  st.className = "ov-status" + (mode === "preview" ? " amber" : mode === "stopped" ? " rose" : "");
+  st.className = "ov-status" + (mode === "preview" ? " amber" : mode === "stopped" ? " rose" : mode === "paused" ? " grey" : "");
   st.textContent = mode === "watching" ? `Watching. Waits ${set.settle_seconds ?? 5} s after each download.`
-    : mode === "preview" ? "Preview mode. Nothing moves." : "TidyDrop is not running. Files stay here.";
+    : mode === "preview" ? "Preview mode. Nothing moves." : mode === "paused" ? "Paused. Files stay here."
+    : "TidyDrop is not running. Files stay here.";
   $("#ovClutterTitle").textContent = `To the ${tn}, never deleted`;
   const days = +set.installer_expire_days || 0, clutter = [];
   if (set.duplicates !== "keep") clutter.push("Duplicates");
@@ -1653,6 +1780,7 @@ function renderOverview(){
   $("#ovClutter").textContent = clutter.length ? clutter.join(" · ") : "Nothing: duplicates, zips and installers are kept";
   const flow = $("#ovFlow");
   flow.classList.toggle("still", mode !== "watching"); flow.classList.toggle("preview", mode === "preview");
+  flow.classList.toggle("paused", mode === "paused" || mode === "stopped");
   if (mode !== OV.mode){ OV.mode = mode; layoutFlow(); }
 }
 async function loadSummary(){
@@ -1717,6 +1845,170 @@ function layoutFlow(){
   });
 }
 if (window.ResizeObserver) new ResizeObserver(() => { if (ovVisible()) layoutFlow(); }).observe($(".content"));
+
+/* ---------- live, mode control ----------
+   get_live() reads the live.json the background app writes. The page asks once a second while
+   Live or Overview is on screen, every 8 seconds otherwise, and redraws only what changed. */
+const LV = {data: null, key: "", actKey: "", today: [], events: [], seenPending: new Set(), seenCurrent: "",
+            seenAct: null, tick: 0, busy: false};
+const lvVisible = () => $("#p-live").classList.contains("on");
+const lvMode = () => { const d = LV.data; if (d && d.running && d.paused) return "pause";
+  return (d && d.running && "dryRun" in d) ? (d.dryRun ? "preview" : "auto") : (saved && JSON.parse(saved).dry_run ? "preview" : "auto"); };
+
+async function pollLive(){
+  const d = await api("get_live"), key = JSON.stringify(d);
+  if (key === LV.key) return;   // unchanged: nothing to redraw
+  const prev = LV.data; LV.key = key; LV.data = d;
+  if (S) S.running = d.running;
+  if (d.running && "dryRun" in d) syncDryRun(d.dryRun);
+  lvNews(prev, d);
+  status(); renderMode(); renderLive();
+  if (prev && d.processed !== prev.processed) renderActivity(await api("get_activity"));
+}
+/* The background app changed preview mode (tray or window): keep the General switch in step
+   without marking the form as changed. */
+function syncDryRun(on){
+  if (!saved) return;
+  const s = JSON.parse(saved); if (s.dry_run === on) return;
+  const untouched = swGet("dry_run") === s.dry_run;   // the user has not flipped that switch themselves
+  s.dry_run = on; saved = JSON.stringify(s);
+  if (untouched) swSet("dry_run", on);
+  changed();
+}
+
+function lvNews(prev, d){
+  const now = Date.now() / 1000, add = (name, text, c) => LV.events.unshift({ts: now, name, text, c});
+  for (const p of d.pending || []) if (!LV.seenPending.has(p.name)){ LV.seenPending.add(p.name); if (prev) add(p.name, "landed in Downloads", "var(--grey)"); }
+  const cur = d.current && d.current.name || "";
+  if (cur && cur !== LV.seenCurrent && prev) add(cur, "settled, now being inspected", "var(--cyan)");
+  LV.seenCurrent = cur;
+  LV.events = LV.events.slice(0, 12);
+  renderFeed();
+}
+/* Activity: today's sorted files, and news for the feed (new entries, Undo). */
+function lvActivity(items){
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  LV.today = items.filter(i => !i.undone && i.ts >= midnight / 1000);
+  const ids = new Map(items.map(i => [i.id, i.undone]));
+  if (LV.seenAct){
+    for (const i of items){
+      if (!LV.seenAct.has(i.id) && !i.undone) LV.events.unshift({ts: i.ts, name: i.newName || i.file, ...lvSentence(i)});
+      else if (i.undone && LV.seenAct.get(i.id) === false) LV.events.unshift({ts: Date.now() / 1000, name: i.file, text: "was put back", c: "var(--grey)"});
+    }
+    LV.events = LV.events.slice(0, 12);
+  }
+  LV.seenAct = ids;
+  const key = JSON.stringify(LV.today.map(i => i.id));
+  if (key !== LV.actKey){ LV.actKey = key; renderDone(); }
+  renderFeed(); renderLiveCounts();
+}
+function lvSentence(i){
+  const tn = S ? S.trashName : "Trash";
+  if (i.kind === "duplicate") return {text: `was an exact copy, moved to the ${tn}`, c: "var(--amber)"};
+  if (i.kind === "unzipped") return {text: `unzipped into ${i.folder}`, c: "var(--cyan)"};
+  if (i.kind === "expired") return {text: `was an old installer, moved to the ${tn}`, c: "var(--amber)"};
+  return {text: `sorted into ${i.folder}`, c: "var(--teal)"};
+}
+function renderFeed(){
+  const seed = LV.today.slice(0, 4).map(i => ({ts: i.ts, name: i.newName || i.file, ...lvSentence(i)}));
+  const all = [...LV.events, ...seed].filter((e, k, a) => a.findIndex(x => x.name === e.name && x.text === e.text) === k)
+    .sort((a, b) => b.ts - a.ts).slice(0, 4);
+  $("#lvFeed").innerHTML = all.length ? all.map(e => `<div style="--c:${e.c}"><b title="${esc(e.name)}">${esc(e.name)}</b><span>${esc(e.text)}</span><time>${ago(e.ts)}</time></div>`).join("")
+    : `<p class="hint" style="margin:0">Nothing yet. New downloads show up here as they arrive.</p>`;
+}
+
+const STEP_AT = {inspect: 1, name: 2, unzip: 3, sort: 3};
+function stepWords(c){
+  const ext = (c.name.split(".").pop() || "").toLowerCase(), tn = S ? S.trashName : "Trash";
+  if (c.step === "inspect") return ext === "pdf" ? "Reading the PDF" : /^(png|jpe?g|heic|gif|webp|tiff?)$/.test(ext) ? "Looking at the picture"
+    : /^(mp4|mov|m4v|mkv|avi|webm)$/.test(ext) ? "Looking at the video" : "Reading the file";
+  if (c.step === "name") return c.ai ? "Naming with local AI" : "Choosing a clear name";
+  if (c.step === "unzip") return "Unzipping safely";
+  return c.dest === tn ? `Moving to the ${tn}` : "Moving into its folder";
+}
+function renderLive(){
+  const d = LV.data || {running: false, pending: [], current: null}, paused = d.running && d.paused, dry = d.running && d.dryRun;
+  $("#lvOff").hidden = !!d.running || !S;
+  $("#lvLanes").classList.toggle("preview-mode", !!dry);
+  const pend = d.pending || [], settle = d.settle || (S && S.settings.settle_seconds) || 5;
+  $("#lvSetN").textContent = pend.length;
+  $("#lvSet").innerHTML = pend.length ? pend.map(p => {
+    const left = paused ? "paused" : p.state === "locked" ? "open" : p.state === "growing" ? "..." : p.left ? p.left + " s" : "ready";
+    const f = p.state === "settling" ? Math.min(1, (settle - (p.left || 0)) / settle) : 0;
+    const note = paused ? "Waiting. TidyDrop is paused." : p.state === "locked" ? "Open in another app. TidyDrop tries again when it is closed."
+      : p.state === "growing" ? "Still arriving. Waiting for it to stop growing." : "Download finished. Making sure it has stopped growing.";
+    return `<div class="job"><header><span class="name" title="${esc(p.name)}">${esc(p.name)}</span><span>${left}</span></header>
+      <span class="tbar wait"><b style="--f:${f.toFixed(2)}"></b></span><span class="note">${note}</span></div>`; }).join("")
+    : `<div class="none">${d.running ? "Nothing arriving" : "Not watching"}</div>`;
+  $("#lvSetFoot").textContent = `Half-finished downloads are ignored. A file is touched ${settle} second${settle == 1 ? "" : "s"} after it stops growing.`;
+  const c = d.current;
+  $("#lvSortN").textContent = c ? 1 : 0;
+  const prevName = $("#lvSort").dataset.name || "";
+  $("#lvSort").dataset.name = c ? c.name : "";
+  $("#lvSort").innerHTML = c ? `<div class="job${prevName === c.name ? "" : " pop"}"><header><span class="name" title="${esc(c.name)}">${esc(c.name)}</span></header>
+      <span class="note">${esc(stepWords(c))}</span>
+      <div class="stages">${["Settle", "Inspect", "Name", "Sort"].map((s, k) => {
+        const at = STEP_AT[c.step] ?? 1, state = k < at ? "done" : k === at ? "now" : "";
+        return `<div class="stage ${state}"><span class="tbar${state === "now" ? " run" : ""}"><b style="--f:${state ? 1 : 0}"></b></span>${s}</div>`; }).join("")}</div>
+      ${c.dest ? `<span class="to${dry ? " amber" : ""}">${dry ? "Preview only: " : "Going to "}${esc(c.dest)}</span>` : ""}</div>`
+    : `<div class="none">Nothing being sorted</div>`;
+  const ai = S && S.settings.ai || {};
+  $("#lvSortFoot").textContent = ai.enabled ? `Local AI: ${ai.model}. Nothing leaves this computer.` : "Local AI is off. Names come from the file's own details.";
+  renderLiveCounts();
+}
+function renderDone(){
+  const tn = S ? S.trashName : "Trash", rows = LV.today.slice(0, 6);
+  $("#lvDoneN").textContent = LV.today.length;
+  $("#lvDone").innerHTML = rows.length ? rows.map(i => `<div class="job"><header><span class="name" title="${esc(i.newName)}">${esc(i.newName)}</span><span style="font-weight:500;color:var(--muted)">${ago(i.ts)}</span></header>
+      <div class="row2"><span class="to${i.kind === "duplicate" || i.kind === "expired" ? " amber" : ""}">${i.kind === "duplicate" || i.kind === "expired" ? `Moved to the ${esc(tn)}` : esc(i.folder)}</span>
+        ${i.canUndo ? `<button class="btn small" data-lvundo="${esc(i.id)}">Undo</button>` : ""}</div></div>`).join("")
+    + (LV.today.length > rows.length ? `<div class="none" style="padding:4px">and ${LV.today.length - rows.length} more in the Activity log</div>` : "")
+    : `<div class="none">Nothing sorted yet today</div>`;
+  $$("[data-lvundo]").forEach(b => b.onclick = () => undo(b.dataset.lvundo, b));
+}
+function renderLiveCounts(){
+  const d = LV.data, sub = $("#liveSub");
+  if (!d || !d.running){ sub.hidden = true; $("#lvSub").textContent = "What is arriving, being sorted, and done."; return; }
+  const n = (d.pending || []).length, s = d.current ? 1 : 0, t = LV.today.length;
+  sub.hidden = false;
+  sub.innerHTML = `<div>Settling<b>${n}</b></div><div>Sorting<b>${s}</b></div><div>Sorted today<b>${t}</b></div>`;
+  $("#lvSub").textContent = `${n} settling · ${s} sorting · ${t} sorted today`;
+}
+
+/* Auto, Preview, Pause: one control for both switches. */
+function renderMode(){
+  const mode = lvMode(), seg = $("#modeSeg"), k = ["auto", "preview", "pause"].indexOf(mode), running = !!(LV.data && LV.data.running);
+  seg.style.setProperty("--i", k);
+  seg.classList.toggle("preview", mode === "preview"); seg.classList.toggle("paused", mode === "pause");
+  $$("#modeSeg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode ? "true" : "false"));
+  $('#modeSeg [data-mode="pause"]').setAttribute("aria-disabled", running ? "false" : "true");
+  $("#modeNote").textContent = !running ? "TidyDrop is not running." : mode === "pause" ? "Paused. New downloads wait."
+    : mode === "preview" ? "Preview: nothing moves, it is only logged." : "Sorting new downloads.";
+}
+$$("#modeSeg button").forEach(b => b.onclick = async () => {
+  const want = b.dataset.mode, running = !!(LV.data && LV.data.running);
+  if (LV.busy || want === lvMode() || (want === "pause" && !running)) return;
+  LV.busy = true;
+  try {
+    let r = {ok: true};
+    if (want === "pause") r = await api("set_paused", true);
+    else {
+      if (LV.data && LV.data.paused) r = await api("set_paused", false);
+      const dryNow = LV.data && LV.data.running && "dryRun" in LV.data ? LV.data.dryRun : !!(saved && JSON.parse(saved).dry_run);
+      if (r.ok && dryNow !== (want === "preview")){ r = await api("set_dry_run", want === "preview"); if (r.ok) syncDryRun(want === "preview"); }
+    }
+    if (!r.ok) toast(r.error, true);
+    if (LV.data){ LV.data = {...LV.data, paused: want === "pause" ? true : false, ...(want !== "pause" ? {dryRun: want === "preview"} : {})}; LV.key = ""; }
+    renderMode(); status(); renderLive();
+    await pollLive();
+  } finally { LV.busy = false; }
+});
+setInterval(() => {
+  if (document.hidden || !S) return;
+  LV.tick++;
+  if (lvVisible() || ovVisible() || LV.tick % 8 === 0) pollLive();
+}, 1000);
+
 
 /* ---------- about ---------- */
 let ABOUT = null;
@@ -1798,7 +2090,9 @@ $("#testAi").onclick = async () => {
   CU.folder = S.watchDisplay; $("#cuTrashLabel").textContent = "To the " + S.trashName; renderUndoBox(S.lastCleanup); loadAbout();
   if (S.initialTab) show(S.initialTab);
   if (S.settingsProblem) toast("settings.yaml has a mistake, showing defaults: " + S.settingsProblem, true);
+  LV.data = {running: S.running, paused: S.paused, pending: [], current: null};
   renderOverview(); loadSummary(); if (ovVisible()) requestAnimationFrame(layoutFlow);
+  renderMode(); renderLive(); pollLive();
   setInterval(async () => {
     if (document.hidden) return;
     renderActivity(await api("get_activity"));

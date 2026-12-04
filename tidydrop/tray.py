@@ -55,6 +55,8 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
         icon.title = f"{APP_NAME} - {state}"
         icon.update_menu()
 
+    watcher.on_pause_change = refresh  # paused or resumed from the Settings window
+
     def toggle_pause(_icon, _item) -> None:
         watcher.paused = not watcher.paused
         refresh()

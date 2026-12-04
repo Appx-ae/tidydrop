@@ -50,3 +50,62 @@ def test_rules_reload_and_bad_rules_keep_old(env):
         assert any(r.move_to == "Brand/Acme" for r in org.cfg.rules)  # old rules still active
     finally:
         watcher.stop()
+
+
+def test_live_status_and_shared_pause(env):
+    import json
+
+    from tidydrop.settings_web import SettingsApi
+
+    org = env.organizer(settle_seconds=3)
+    watcher = Watcher(org, env.config_dir)
+    changes = []
+    watcher.on_pause_change = lambda: changes.append(watcher.paused)
+    live = env.config_dir / "live.json"
+    steps = []
+    watcher.start()
+    org.on_step = lambda: (steps.append(dict(org.current) if org.current else None), watcher._live_changed.set())
+    try:
+        # paused from the window: the watcher follows, the file waits
+        org.state.set("paused", True)
+        assert wait_for(lambda: watcher.paused and changes == [True], 5)
+        env.write("order.txt", "Acme order")
+        watcher.notice(env.downloads / "order.txt")
+        assert wait_for(lambda: live.exists() and json.loads(live.read_text())["paused"]
+                        and [p["name"] for p in json.loads(live.read_text())["pending"]] == ["order.txt"], 5)
+        time.sleep(4)
+        assert (env.downloads / "order.txt").exists()  # still waiting while paused
+
+        org.state.set("paused", False)
+        assert wait_for(lambda: env.files() == [f"Acme/{TODAY} order.txt"], 15), env.files()
+        assert changes == [True, False]
+        names = [s and s["step"] for s in steps]
+        assert names[:3] == ["inspect", "name", "sort"] and names[-1] is None
+        assert steps[2]["dest"] == "Acme"
+        assert wait_for(lambda: json.loads(live.read_text())["pending"] == []
+                        and json.loads(live.read_text())["processed"] == 1, 5)
+    finally:
+        watcher.stop()
+    assert not live.exists()  # cleared when the app stops
+
+
+def test_window_sets_preview_mode_and_reads_live(env, monkeypatch):
+    from tidydrop import settings_web
+    from tidydrop.config import load_settings
+    from tidydrop.settings_web import SettingsApi
+
+    env.settings()
+    api = SettingsApi(env.config_dir)
+    assert api.set_dry_run(True)["ok"] and load_settings(env.config_dir)["dry_run"] is True
+    assert api.set_dry_run(False)["ok"] and load_settings(env.config_dir)["dry_run"] is False
+
+    monkeypatch.setattr(settings_web, "_app_running", lambda: False)
+    assert api.get_live()["running"] is False
+    assert api.set_paused(True)["ok"] is False  # nothing to pause
+
+    monkeypatch.setattr(settings_web, "_app_running", lambda: True)
+    api._running_at = -10.0
+    (env.config_dir / "live.json").write_text('{"pending": [{"name": "a.pdf", "state": "settling", "left": 2}], "current": null}')
+    assert api.set_paused(True)["ok"]
+    live = api.get_live()
+    assert live["running"] and live["paused"] and live["pending"][0]["name"] == "a.pdf"
