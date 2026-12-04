@@ -471,7 +471,8 @@ class SettingsApi:
         actions = self._journal.actions()
         return {"today": count_actions(actions, midnight, now + 1),
                 "week": count_actions(actions, now - 7 * 86400, now + 1),
-                "undoable": sum(1 for a in actions if not a.get("undone") and a.get("ops"))}
+                "undoable": sum(1 for a in actions if not a.get("undone") and a.get("ops")),
+                "anything": any(not a.get("preview") for a in actions)}
 
     def last_cleanup(self) -> dict | None:
         """The most recent cleanup that can still be undone (for the Undo button)."""
@@ -1465,7 +1466,7 @@ select.rb-in option{background:var(--solid);color:var(--text)}
                       <button data-rn="clean" aria-pressed="true">Clean</button><button data-rn="orig" aria-pressed="false">Original</button><button data-rn="custom" aria-pressed="false">Custom</button></div>
                     <span class="rb-unit" id="rbRenameNote"></span></div>
                   <div class="rb-line" id="rbTplLine" hidden><span></span><input class="rb-in" id="rbTpl" spellcheck="false" aria-label="Name template" placeholder="{date} {source} {title}"></div>
-                  <div class="rb-line"><span>Trash after</span>
+                  <div class="rb-line"><span id="rbExpireLabel">Trash after</span>
                     <div class="seg" id="rbExpire" style="--n:2;--i:0;width:160px" role="group" aria-label="Trash after">
                       <button data-ex="never" aria-pressed="true">Never</button><button data-ex="days" aria-pressed="false">Days</button></div>
                     <input class="rb-in num" id="rbDays" type="number" min="1" step="1" aria-label="Days before the Trash" hidden><span class="rb-unit" id="rbDaysUnit" hidden>days</span></div>
@@ -1508,7 +1509,7 @@ select.rb-in option{background:var(--solid);color:var(--text)}
           <p class="hint" style="margin:0">Fields: <span class="mono">{date} {title} {extra} {source} {original} {category}</span></p>
           <div class="banner"><span class="k">LIVE PREVIEW</span><span class="from">scan0001.pdf</span>
             <svg class="arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
-            <span class="to" id="preview">2026-11-20 Adobe Creative Cloud Invoice.pdf</span></div>
+            <span class="to" id="preview"></span></div>
         </div>
 
         <div class="grid2">
@@ -1703,7 +1704,7 @@ function status(){
   el.classList.remove("grey");
   if (!S.running){ el.classList.add("rose"); txt.textContent = "NOT RUNNING"; el.title = "Open TidyDrop from the Start menu / Applications to start sorting"; }
   else if (LV.data && LV.data.paused){ el.classList.add("grey"); txt.textContent = "PAUSED"; el.title = "New downloads wait until you choose Auto"; }
-  else if (swGet("dry_run")){ el.classList.add("amber"); txt.textContent = "PREVIEW MODE (DRY RUN)"; el.title = "Files are not moved, only logged"; }
+  else if (swGet("dry_run")){ el.classList.add("amber"); txt.textContent = "PREVIEW MODE (DRY RUN)"; el.title = "Files are not moved. The Activity log shows where they would go"; }
   else { el.classList.add("teal"); txt.textContent = "WATCHING " + S.watchDisplay; el.title = ""; }
   renderOverview();
 }
@@ -2077,6 +2078,11 @@ async function loadSummary(){
   OV.summary = key;
   const t = s.today, w = s.week, tn = S ? S.trashName : "Trash";
   const g = (label, value, note, color) => `<div class="glass gauge"><span>${esc(label)}</span><b${color ? ` style="color:${color}"` : ""}>${esc(value)}</b><small>${esc(note)}</small></div>`;
+  if (s.anything === false){   // nothing has happened yet: a dash, not a row of zeros
+    $("#ovGauges").innerHTML = g("Sorted today", "\u2013", "Nothing sorted yet") + g("Got clearer names", "\u2013", "Shows once files are renamed")
+      + g(`Cleared to the ${tn}`, "\u2013", "Duplicates and old installers", "var(--amber-text)") + g("Can be undone", "\u2013", "Every move goes in the journal", "var(--teal)");
+    return;
+  }
   $("#ovGauges").innerHTML =
     g("Sorted today", t.sorted, `${w.sorted} in the last 7 days`) +
     g("Got clearer names", w.renamed, "in the last 7 days, from file details or local AI") +
@@ -2222,6 +2228,7 @@ function stepWords(c){
 function renderLive(){
   const d = LV.data || {running: false, pending: [], current: null}, paused = d.running && d.paused, dry = d.running && d.dryRun;
   $("#lvOff").hidden = !!d.running || !S;
+  $("#lvLanes").hidden = !!S && !d.running;   // not running: just the one line, no empty lanes
   $("#lvLanes").classList.toggle("preview-mode", !!dry);
   const pend = d.pending || [], settle = d.settle || (S && S.settings.settle_seconds) || 5;
   $("#lvSetN").textContent = pend.length;
@@ -2500,6 +2507,8 @@ function renderRbThen(){
   $("#rbTpl").placeholder = $("#name_template").value || "{date} {title} {extra}";
   const renameOn = swGet("rename");
   $("#rbRenameNote").textContent = rn === "orig" ? "Keeps the name it arrived with" : !renameOn ? "Renaming is off in General" : rn === "clean" ? "Uses the name template from General" : "";
+  $("#rbExpireLabel").textContent = trashName() + " after";
+  $("#rbExpire").setAttribute("aria-label", trashName() + " after"); $("#rbDays").setAttribute("aria-label", "Days before the " + trashName());
   const days = parseInt(r.expire_days, 10) > 0 || r.expire_days === "";
   setSeg($("#rbExpire"), days ? 1 : 0, "data-ex", days ? "days" : "never");
   $("#rbDays").hidden = $("#rbDaysUnit").hidden = !days;

@@ -157,3 +157,14 @@ def test_overview_summary(env):
     org.undo()
     after = SettingsApi(env.config_dir).get_summary()
     assert after["today"]["sorted"] == 1 and after["undoable"] == 1
+
+
+def test_overview_knows_when_nothing_happened_yet(env):
+    from tidydrop.settings_web import SettingsApi
+
+    env.settings()
+    assert SettingsApi(env.config_dir).get_summary()["anything"] is False
+    env.organizer(dry_run=True).process(env.write("a.txt", "1"))  # a preview moves nothing
+    assert SettingsApi(env.config_dir).get_summary()["anything"] is False
+    env.organizer(dry_run=False).process(env.write("b.txt", "2"))
+    assert SettingsApi(env.config_dir).get_summary()["anything"] is True
