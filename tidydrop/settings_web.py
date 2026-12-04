@@ -71,6 +71,7 @@ class SettingsApi:
         self._state = State(folder / "state.json")
         self._window = None
         self._progress = {"phase": "idle", "done": 0, "total": 0}
+        self._scanned = None  # the organizer of the last scan, with its duplicate index already built
         self._initial_tab: str | None = None
 
     # ------------------------------------------------------------ reading
@@ -161,6 +162,7 @@ class SettingsApi:
 
     # ------------------------------------------------------------ saving
     def save_settings(self, payload: dict) -> dict:
+        self._scanned = None  # new settings: the next cleanup needs a fresh plan and index
         settings, _ = self._settings()
         new = copy.deepcopy(settings)
         try:
@@ -260,17 +262,23 @@ class SettingsApi:
         org.dupes.build()
         plan = org.plan_existing(lambda d, t: self._set_progress("scanning", d, t))
         self._set_progress("idle", 0, 0)
+        self._scanned = org
         settings, _ = self._settings()
         watch, _root = self._roots(settings)
         return {"ok": True, "items": plan, "folder": _home_short(watch),
                 "aiNote": bool((settings.get("ai") or {}).get("enabled"))}
 
     def apply_cleanup(self, paths: list) -> dict:
-        try:
-            org = self._organizer()
-        except ConfigError as exc:
-            return {"ok": False, "error": f"Fix rules.yaml first: {exc}"}
-        org.dupes.build()
+        # Cleaning up follows the scan that made the plan: reuse its index instead of reading every
+        # folder again. Without a scan in this window (or after Save), build a fresh one.
+        org, self._scanned = self._scanned, None
+        if org is None:
+            try:
+                org = self._organizer()
+            except ConfigError as exc:
+                return {"ok": False, "error": f"Fix rules.yaml first: {exc}"}
+            self._set_progress("indexing", 0, 0)
+            org.dupes.build()
         self._set_progress("cleaning", 0, len(paths))
         summary = org.cleanup_existing([str(p) for p in paths],
                                        lambda d, t: self._set_progress("cleaning", d, t))
@@ -833,6 +841,72 @@ select.input option{background:var(--solid);color:var(--text)}
 .cu-done{display:flex;align-items:center;gap:14px}
 .cu-done .big{font-size:16px;font-weight:800}
 
+/* ---------- Clean up: four steps. The picture and checklist sit beside the step when there is
+   room, and above it in the normal 920 px window. ---------- */
+#p-cleanup{container-type:inline-size}
+.wiz{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.wiz .card{margin-bottom:0}
+.wiz-rail{display:flex;align-items:center;justify-content:center;gap:26px;padding:20px 18px}
+.rail-side{display:flex;flex-direction:column;align-items:flex-start;gap:16px;min-width:150px}
+@container (min-width:760px){
+  .wiz{grid-template-columns:300px minmax(0,1fr)}
+  .wiz-rail{flex-direction:column;justify-content:flex-start;padding-top:28px}
+}
+.wiz-step{display:flex;flex-direction:column;gap:14px;padding:22px 24px}
+.wiz-step h1{font-size:28px;line-height:1.1;letter-spacing:-.03em}
+.wiz-step .body{font-size:15px;line-height:1.45;color:var(--soft);margin:-6px 0 0}
+.wiz-panel{padding:14px 16px;border-radius:var(--r-card);background:var(--glass-0);box-shadow:inset 0 0 0 1px var(--line)}
+.wiz-panel h2{font-size:15px;font-weight:700;margin:0 0 10px}
+.wiz-panel .hint{color:var(--muted);font-size:12px;margin:0}
+.wiz-panel .stats{margin:0 0 4px}
+.wiz-panel .callout:first-child{margin-top:0}
+.wiz-panel .cu-list{max-height:300px}
+.wiz-folder{display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:13px}
+.wiz-folder svg{color:var(--cyan);flex:none}
+.wiz-folder .mono{color:var(--cyan)}
+.wiz-folder small{margin-left:auto;color:var(--muted);font-size:12px}
+.wiz-count{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:-4px}
+.wiz-count b{font:700 12px var(--mono);color:var(--text)}
+.wiz-undo{display:flex;align-items:center;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:12.5px}
+.wiz-undo .txt{flex:1;min-width:0} .wiz-undo small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.wiz-nav{display:flex;align-items:center;gap:10px}
+.wiz-nav .btn{height:46px;box-sizing:border-box;padding:0 22px;border-radius:var(--r-pill);font-size:14px}
+.wiz-nav .btn.primary{padding:0 26px}
+.wiz-nav .btn[hidden]{display:none}
+.label{font:700 11px var(--ui);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.label.teal{color:var(--teal)}
+.state{font-size:13px;font-weight:600;padding:7px 14px;border-radius:var(--r-pill);background:var(--glass-3);color:var(--text)}
+.state.teal{background:var(--teal-tint);color:var(--teal-text)} .state.amber{background:var(--amber-tint);color:var(--amber-text)}
+.checks{display:flex;flex-direction:column;gap:10px}
+.check{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);transition:color .3s}
+.check i{width:22px;height:22px;border-radius:50%;flex:none;display:grid;place-items:center;font:800 11px var(--ui);font-style:normal;
+  background:var(--glass-3);color:#fff;transition:background .3s,color .3s}
+.check.now{color:var(--text)} .check.now i{background:rgba(255,255,255,.92);color:#0b1220}
+.check.done{color:var(--text)} .check.done i{background:var(--teal);color:var(--on-accent)}
+.why{padding:12px 14px;border-radius:14px;background:var(--glass-1);font-size:13px;line-height:1.5;color:var(--soft)}
+.why b{color:var(--text)}
+/* The picture: each chip is a real file from the plan (at most 24). Chips sit in the Downloads pile
+   and spring into their folder box when the file is handled. Only transform and opacity move. */
+.pic{position:relative;width:262px;height:262px;flex:none}
+.pile{position:absolute;left:0;top:0;width:262px;height:92px;box-sizing:border-box;border-radius:var(--r-card);
+  border:1px dashed rgba(255,255,255,.28);background:rgba(255,255,255,.04)}
+.pile b{position:absolute;left:12px;top:8px;font-size:11px}
+.pile small{position:absolute;right:12px;top:8px;font-size:11px;color:var(--muted)}
+.slot{position:absolute;width:126px;height:38px;box-sizing:border-box;display:flex;align-items:center;padding:0 46px 0 10px;border-radius:11px;
+  font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  box-shadow:inset 0 0 0 1px var(--line2);background:var(--glass-0);transition:box-shadow .5s,background .5s}
+.slot.lit{box-shadow:inset 0 0 0 1px rgba(46,211,183,.7);background:rgba(46,211,183,.12)}
+.slot.trash{color:var(--amber-text)} .slot.trash.lit{box-shadow:inset 0 0 0 1px rgba(245,166,35,.7);background:rgba(245,166,35,.12)}
+.chip{position:absolute;left:0;top:0;width:30px;height:20px;border-radius:6px;background:rgba(255,255,255,.3);
+  box-shadow:0 4px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.45);will-change:transform;
+  transition:transform .8s var(--ease-bar),background .4s,opacity .4s}
+.chip.keep{background:var(--teal)} .chip.unzip{background:var(--cyan)} .chip.trash{background:var(--amber)} .chip.off{opacity:.45}
+.chip.new{animation:chipIn .5s var(--spring-soft) backwards}
+@keyframes chipIn{from{opacity:0;transform:translate(115px,-24px) scale(.6)}}
+.pic.bare{height:116px} .pic.bare .legend{top:100px}
+.legend{position:absolute;left:0;top:246px;width:262px;display:flex;justify-content:center;gap:14px;font-size:11px;line-height:14px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:7px;border-radius:2px;margin-right:5px;background:var(--c)}
+
 /* ---------- toast (floats over the page, so it is solid) ---------- */
 .toast{position:fixed;right:20px;bottom:20px;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;
   font-size:13px;background:var(--solid);color:var(--teal-text);
@@ -850,7 +924,8 @@ select.input option{background:var(--solid);color:var(--text)}
 /* ---------- less motion ---------- */
 @media (prefers-reduced-motion:reduce){
   body::before,body::after,.app::before,.dot::after,.page.on,.bar-fill::after,.loading i{animation:none}
-  .btn,.nav button,.sw::after,.toast,.bar-fill,.item,.cu-row{transition:none}
+  .btn,.nav button,.sw::after,.toast,.bar-fill,.item,.cu-row,.chip,.slot,.check,.check i{transition:none}
+  .chip.new{animation:none}
 }
 </style></head>
 <body>
@@ -918,24 +993,31 @@ select.input option{background:var(--solid);color:var(--text)}
 
       <!-- ================= Clean up ================= -->
       <section class="page" id="p-cleanup">
-        <div class="head"><div><h1>Clean up my Downloads</h1>
-          <p class="sub">Sort the files that were already there before TidyDrop. You see a preview first: nothing moves until you click Clean up.</p></div></div>
-        <div class="card">
-          <div class="ai-head">
-            <div class="ic"><svg width="22" height="22"><use href="#i-sparkle"/></svg></div>
-            <div style="flex:1"><h2 style="font-size:15px">Scan <span class="mono" id="cuFolder" style="color:var(--cyan)">~/Downloads</span></h2>
-              <div class="small">PREVIEW FIRST · TRASH-ONLY · UNDO THE WHOLE CLEANUP</div></div>
-            <button class="btn primary" id="cuScan"><svg width="15" height="15"><use href="#i-sparkle"/></svg>Scan Downloads</button>
+        <div class="wiz">
+          <div class="card wiz-rail">
+            <div class="pic" aria-hidden="true">
+              <div class="pile"><b>Downloads</b><small id="cuPileNote">Not scanned yet</small></div>
+              <div id="cuSlots"></div>
+              <div id="cuChips"></div>
+              <div class="legend"><span><i style="--c:var(--teal)"></i>Sort</span><span><i style="--c:var(--cyan)"></i>Unzip</span><span><i style="--c:var(--amber)"></i><span id="cuTrashLabel">To the Trash</span></span></div>
+            </div>
+            <div class="rail-side">
+              <span class="state" id="cuState" role="status">Not scanned yet</span>
+              <div class="checks" id="cuChecks"></div>
+            </div>
           </div>
-          <div id="cuUndoBox"></div>
+          <div class="card wiz-step">
+            <span class="label teal" id="cuStepN">Step 1 of 4</span>
+            <h1 id="cuTitle">Sort what was already there</h1>
+            <p class="body" id="cuBody"></p>
+            <div id="cuPanel"></div>
+            <div class="why"><b>Why: </b><span id="cuWhy"></span></div>
+            <div class="wiz-nav">
+              <button class="btn" id="cuBack">Back</button><span class="grow"></span>
+              <button class="btn primary" id="cuNext"><span id="cuNextText">Scan Downloads</span></button>
+            </div>
+          </div>
         </div>
-        <div class="card" id="cuBusy" style="display:none">
-          <div style="display:flex;align-items:center;gap:10px"><span class="loading"><i></i><i></i><i></i></span>
-            <span id="cuBusyText" style="color:var(--soft)">Scanning...</span><span class="grow"></span>
-            <span class="mono" id="cuBusyCount" style="color:var(--muted);font-size:12px"></span></div>
-          <div class="bar-track"><div class="bar-fill" id="cuBar"></div></div>
-        </div>
-        <div id="cuOut"></div>
       </section>
 
       <!-- ================= General ================= -->
@@ -1216,107 +1298,256 @@ async function save(){
 $("#saveBtn").onclick = save;
 document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s"){ e.preventDefault(); save(); } });
 
-/* ---------- clean up ---------- */
-let cuItems = [], cuPoll = null;
+/* ---------- clean up: four steps ----------
+   Everything shown comes from scan_downloads, cleanup_progress, apply_cleanup, undo_cleanup and
+   last_cleanup. Nothing runs on a timer except the progress poll while the app is working. */
 const KIND = {move:["sort",""], duplicate:["duplicate","dup"], unzip:["safe unzip","zip"], installer:["installer","exp"]};
 const fmtSize = b => b >= 1073741824 ? (b/1073741824).toFixed(1)+" GB" : b >= 1048576 ? (b/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(b/1024))+" KB";
-function setCleanupBusy(on, text){
-  $("#cuBusy").style.display = on ? "block" : "none"; $("#cuBusyText").textContent = text || "";
-  $("#cuScan").toggleAttribute("disabled", on);
-  clearInterval(cuPoll);
-  if (on) cuPoll = setInterval(async () => {
-    const p = await api("cleanup_progress");
-    if (p.total){ $("#cuBar").style.transform = "scaleX(" + (p.done/p.total).toFixed(3) + ")"; $("#cuBusyCount").textContent = p.done + " / " + p.total; }
-    else { $("#cuBar").style.transform = "scaleX(.06)"; $("#cuBusyCount").textContent = ""; }
-  }, 300);
-  else { $("#cuBar").style.transform = "scaleX(0)"; $("#cuBusyCount").textContent = ""; }
+const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+const trashName = () => (S && S.trashName) || "Trash";
+const CU = {step: 1, phase: "idle", prog: null, folder: "~/Downloads", plan: null, items: [], result: null, undo: null,
+            error: "", last: null, poll: null, boxes: [], chips: []};
+const CU_WHY = [
+  "On its own, TidyDrop only handles new downloads. This is for the pile that built up before you installed it.",
+  "A preview first means no surprises. You see every move before it happens.",
+  "You stay in charge. TidyDrop only touches what is ticked.",
+  "Every move is written to a journal on this computer, so one click puts the whole cleanup back."];
+const ARROW = `<svg class="arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>`;
+const cuOn = () => CU.items.filter(i => i.on);
+const cuWorking = () => CU.phase !== "idle";
+const cuBar = text => `<div class="wiz-panel"><div class="wiz-count"><span id="cuBusyText">${esc(text)}</span><b id="cuBusyCount"></b></div>
+  <div class="bar-track"><div class="bar-fill" id="cuBar"></div></div></div>`;
+
+function cuUndoRow(last, id, label){
+  return `<div class="wiz-undo"><div class="txt"><div>${label}</div><small>Puts every file back where it was.</small></div>
+    <button class="btn small" id="${id}"><svg width="14" height="14"><use href="#i-undo"/></svg>Undo entire cleanup</button></div>`;
 }
-function renderUndoBox(last){
-  const box = $("#cuUndoBox");
-  if (!last){ box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="row" style="border-top:1px solid var(--line);margin-top:14px">
-    <div class="txt"><div>Last cleanup: ${last.count} item(s), ${esc(ago(last.ts))}</div><small>Puts every file back where it was.</small></div>
-    <button class="btn small" id="cuUndoLast"><svg width="14" height="14"><use href="#i-undo"/></svg>Undo entire cleanup</button></div>`;
-  $("#cuUndoLast").onclick = () => undoCleanup(last.batch);
-}
-async function undoCleanup(batch){
-  const r = await api("undo_cleanup", batch); toast(r.message, !r.ok);
-  const st = await api("get_state"); renderUndoBox(st.lastCleanup); renderActivity(st.activity); $("#cuOut").innerHTML = "";
-}
-function cuChecked(){ return cuItems.filter(i => i.on); }
-function cuSummary(){
-  const on = cuChecked(), btn = $("#cuApply");
-  if (btn){ btn.toggleAttribute("disabled", !on.length); $("#cuApplyText").textContent = on.length ? `Clean up ${on.length} file${on.length>1?"s":""}` : "Nothing selected"; }
-}
-function renderPlan(r){
-  cuItems = r.items.map(i => ({...i, on: true}));
-  const out = $("#cuOut");
-  if (!cuItems.length){
-    out.innerHTML = `<div class="card empty"><div class="ic"><svg width="26" height="26"><use href="#i-check"/></svg></div>
-      <h3>Already tidy</h3><p>There are no loose files in ${esc(r.folder)}. New downloads are sorted automatically.</p></div>`;
-    return;
+
+/* What each step and state shows: title, body, panel, buttons. */
+function cuView(){
+  const n = CU.items.length, on = cuOn().length, tn = trashName();
+  if (CU.step === 1) return {
+    title: "Sort what was already there",
+    body: "Sort the files that were already there before TidyDrop. You see a preview first: nothing moves until you click Clean up.",
+    panel: `<div class="wiz-panel"><div class="wiz-folder"><svg width="18" height="18"><use href="#i-folder"/></svg>
+        <span class="mono" id="cuFolder">${esc(CU.folder)}</span><small>${CU.plan ? "Last scan: " + plural(n, "loose file") : "Not scanned yet"}</small></div>
+      <div class="stats"><span class="stat teal">Preview first</span><span class="stat">${esc(tn)} only</span><span class="stat">Undo the whole cleanup</span></div>
+      ${CU.error ? `<div class="callout warn"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${esc(CU.error)}</div></div>` : ""}
+      ${CU.last ? cuUndoRow(CU.last, "cuUndoLast", `Last cleanup: ${plural(CU.last.count, "item")}, ${esc(ago(CU.last.ts))}`) : ""}</div>`,
+    next: "Scan Downloads", go: cuScan,
+    after(){ const b = $("#cuUndoLast"); if (b) b.onclick = () => cuUndo(CU.last.batch, false); }};
+
+  if (CU.step === 2 && CU.phase === "scanning") return {
+    title: "Reading your Downloads", body: "Nothing is moved yet.", panel: cuBar("Starting"),
+    next: "Scanning...", nextOff: true, back: true, backOff: true};
+
+  if (CU.step === 2 && !n) return {
+    title: "Already tidy",
+    body: `There are no loose files in ${esc(CU.folder)}. New downloads are sorted automatically.`,
+    panel: "", next: "Scan again", go: cuScan, back: true};
+
+  if (CU.step === 2){
+    const by = {}; let size = 0;
+    CU.items.forEach(i => { size += i.size; if (i.kind !== "duplicate"){ const k = i.folder.split("/")[0]; by[k] = (by[k]||0) + 1; } });
+    const dups = CU.items.filter(i => i.kind === "duplicate").length, zips = CU.items.filter(i => i.kind === "unzip").length,
+          inst = CU.items.filter(i => i.kind === "installer").length;
+    return {
+      title: "The plan is ready", body: "Nothing has moved yet. This is only the plan.",
+      panel: `<div class="wiz-panel"><h2>${plural(n, "loose file")} · ${fmtSize(size)}</h2>
+        <div class="stats">
+          ${Object.entries(by).sort((a,b) => b[1]-a[1]).map(([k,c]) => `<span class="stat cyan">${esc(k)} <b>${c}</b></span>`).join("")}
+          ${dups ? `<span class="stat amber">Duplicates to ${esc(tn)} <b>${dups}</b></span>` : ""}
+          ${zips ? `<span class="stat teal">Archives to unzip <b>${zips}</b></span>` : ""}
+          ${inst ? `<span class="stat">Old installers <b>${inst}</b></span>` : ""}
+        </div>
+        ${CU.plan && CU.plan.aiNote ? `<p class="hint">Names are shown without AI; with AI renaming on, documents, pictures and videos may get even better names.</p>` : ""}</div>`,
+      next: "Review the files", go: () => cuGo(3), back: true};
   }
-  const by = {}; let size = 0;
-  cuItems.forEach(i => { size += i.size; const k = i.kind === "duplicate" ? "dup" : i.folder.split("/")[0]; by[k] = (by[k]||0) + 1; });
-  const dups = cuItems.filter(i => i.kind === "duplicate").length, zips = cuItems.filter(i => i.kind === "unzip").length,
-        inst = cuItems.filter(i => i.kind === "installer").length;
-  const folders = Object.entries(by).filter(([k]) => k !== "dup").sort((a,b) => b[1]-a[1]);
-  const shown = cuItems.slice(0, 600);
-  out.innerHTML = `<div class="card">
-    <h2>${cuItems.length} loose file${cuItems.length>1?"s":""} · ${fmtSize(size)}</h2>
-    <p class="hint">Here is what would happen. Untick anything you want to leave where it is.${r.aiNote ? " Names are shown without AI; with AI renaming on, documents, pictures and videos may get even better names." : ""}</p>
-    <div class="stats">
-      ${folders.map(([k,n]) => `<span class="stat cyan">${esc(k)} <b>${n}</b></span>`).join("")}
-      ${dups ? `<span class="stat amber">Duplicates to ${esc(S.trashName)} <b>${dups}</b></span>` : ""}
-      ${zips ? `<span class="stat teal">Archives to unzip <b>${zips}</b></span>` : ""}
-      ${inst ? `<span class="stat">Old installers <b>${inst}</b></span>` : ""}
-    </div>
-    <div class="cu-tools"><button class="btn small" id="cuAll">Select all</button><button class="btn small" id="cuNone">Select none</button>
-      <span class="grow"></span>
-      <button class="btn primary" id="cuApply"><svg width="15" height="15"><use href="#i-sparkle"/></svg><span id="cuApplyText">Clean up</span></button></div>
-    <div class="cu-list">${shown.map((i, n) => {
-      const [label, cls] = KIND[i.kind] || [i.kind, ""];
-      const renamed = i.newName !== i.file;
-      return `<label class="cu-row" data-n="${n}"><input type="checkbox" checked>
-        <div><div class="names"><span class="${renamed || i.kind === "duplicate" ? "old" : "new"}" title="${esc(i.file)}">${esc(i.file)}</span>
-          ${i.kind === "duplicate" ? "" : (renamed ? `<svg class="arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg><span class="new" title="${esc(i.newName)}">${esc(i.newName)}</span>` : "")}</div>
-          <div class="meta"><span class="path">${esc(i.folder)}</span><span class="badge ${cls}">${esc(label)}</span>
-            ${i.note ? `<span>${esc(i.note)}</span>` : ""}<span>${fmtSize(i.size)}</span></div></div>
-        <span></span></label>`; }).join("")}
-      ${cuItems.length > shown.length ? `<p class="hint" style="text-align:center">and ${cuItems.length - shown.length} more (all included)</p>` : ""}
-    </div></div>`;
-  $$(".cu-row input").forEach(cb => cb.onchange = () => {
-    const row = cb.closest(".cu-row"); cuItems[+row.dataset.n].on = cb.checked; row.classList.toggle("off", !cb.checked); cuSummary(); });
-  $("#cuAll").onclick = () => { cuItems.forEach(i => i.on = true); $$(".cu-row").forEach(r => { r.classList.remove("off"); r.querySelector("input").checked = true; }); cuSummary(); };
-  $("#cuNone").onclick = () => { cuItems.forEach(i => i.on = false); $$(".cu-row").forEach(r => { r.classList.add("off"); r.querySelector("input").checked = false; }); cuSummary(); };
-  $("#cuApply").onclick = applyCleanup;
-  cuSummary();
+
+  if (CU.step === 3){
+    const shown = CU.items.slice(0, 600);
+    return {
+      title: "Here is what would happen", body: "Untick anything you want to leave where it is.",
+      panel: `<div class="wiz-panel"><div class="cu-tools"><button class="btn small" id="cuAll">Select all</button>
+          <button class="btn small" id="cuNone">Select none</button><span class="grow"></span>
+          <span id="cuTicked" style="color:var(--muted);font-size:12px"></span></div>
+        <div class="cu-list">${shown.map((i, k) => {
+          const [label, cls] = KIND[i.kind] || [i.kind, ""], renamed = i.newName !== i.file;
+          return `<label class="cu-row${i.on ? "" : " off"}" data-n="${k}"><input type="checkbox"${i.on ? " checked" : ""}>
+            <div><div class="names"><span class="${renamed || i.kind === "duplicate" ? "old" : "new"}" title="${esc(i.file)}">${esc(i.file)}</span>
+              ${i.kind !== "duplicate" && renamed ? ARROW + `<span class="new" title="${esc(i.newName)}">${esc(i.newName)}</span>` : ""}</div>
+              <div class="meta"><span class="path">${esc(i.folder)}</span><span class="badge ${cls}">${esc(label)}</span>
+                ${i.note ? `<span>${esc(i.note)}</span>` : ""}<span>${fmtSize(i.size)}</span></div></div><span></span></label>`; }).join("")}
+          ${n > shown.length ? `<p class="hint" style="text-align:center">and ${n - shown.length} more (all included)</p>` : ""}</div></div>`,
+      next: on ? "Clean up " + plural(on, "file") : "Nothing selected", nextOff: !on, go: cuApply, back: true,
+      after(){
+        const set = all => { CU.items.forEach(i => i.on = all);
+          $$(".cu-row").forEach(r => { r.classList.toggle("off", !all); r.querySelector("input").checked = all; }); cuTicked(); };
+        $$(".cu-row input").forEach(cb => cb.onchange = () => {
+          const row = cb.closest(".cu-row"); CU.items[+row.dataset.n].on = cb.checked; row.classList.toggle("off", !cb.checked); cuTicked(); });
+        $("#cuAll").onclick = () => set(true); $("#cuNone").onclick = () => set(false); cuTicked();
+      }};
+  }
+
+  if (CU.phase === "cleaning") return {
+    title: "Cleaning up", body: "Moving the ticked files. Every move is written down so it can be put back.",
+    panel: cuBar("Starting"), next: "Working...", nextOff: true};
+
+  if (CU.undo) return {
+    title: CU.undo.ok ? "The cleanup is undone" : "Could not undo the cleanup",
+    body: esc(CU.undo.message), panel: "", next: "Scan again", go: cuScan};
+
+  const r = CU.result || {}, name = CU.folder.split(/[\\/]/).pop() || "Downloads";
+  return {
+    title: r.errors ? "Done, with a few problems" : `Done. ${esc(name)} is tidy.`,
+    body: `Cleaned up ${plural(r.sorted || 0, "file")}.`,
+    panel: `<div class="wiz-panel"><div class="stats">
+        <span class="stat teal">Sorted <b>${r.sorted || 0}</b></span>
+        ${r.duplicates ? `<span class="stat amber">Duplicates to ${esc(trashName())} <b>${r.duplicates}</b></span>` : ""}
+        ${r.unzipped ? `<span class="stat cyan">Unzipped <b>${r.unzipped}</b></span>` : ""}
+        ${r.skipped ? `<span class="stat">Left alone <b>${r.skipped}</b></span>` : ""}</div>
+      ${r.errors ? `<div class="callout warn"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${plural(r.errors, "file")} could not be moved (open in another app?):<br>${(r.errorList || []).map(esc).join("<br>")}</div></div>` : ""}
+      ${r.batch ? cuUndoRow(null, "cuUndoNow", "Undo entire cleanup") : ""}</div>`,
+    next: "Scan again", go: cuScan,
+    after(){ const b = $("#cuUndoNow"); if (b) b.onclick = () => cuUndo(r.batch, true); }};
 }
-$("#cuScan").onclick = async () => {
-  $("#cuOut").innerHTML = ""; setCleanupBusy(true, "Reading your Downloads folder (nothing is moved yet)...");
-  try { const r = await api("scan_downloads"); if (!r.ok){ toast(r.error, true); return; } $("#cuFolder").textContent = r.folder; renderPlan(r); }
-  finally { setCleanupBusy(false); }
-};
-async function applyCleanup(){
-  const paths = cuChecked().map(i => i.path); if (!paths.length) return;
-  $("#cuOut").innerHTML = ""; setCleanupBusy(true, "Cleaning up...");
+
+function cuRender(){
+  const v = cuView();
+  $("#cuStepN").textContent = `Step ${CU.step} of 4`;
+  $("#cuTitle").innerHTML = v.title; $("#cuBody").innerHTML = v.body; $("#cuBody").hidden = !v.body;
+  $("#cuPanel").innerHTML = v.panel; $("#cuPanel").hidden = !v.panel;
+  $("#cuWhy").textContent = CU_WHY[CU.step - 1];
+  const back = $("#cuBack"), next = $("#cuNext");
+  back.hidden = !v.back; back.toggleAttribute("disabled", !!v.backOff); back.onclick = () => cuGo(CU.step - 1);
+  $("#cuNextText").textContent = v.next; next.toggleAttribute("disabled", !!v.nextOff); next.onclick = v.go || null;
+  $("#cuChecks").innerHTML = ["Scan", "Preview", "Choose", "Clean up"].map((label, k) => {
+    const finished = k + 1 < CU.step || (CU.step === 4 && !cuWorking());
+    return `<div class="check${finished ? " done" : k + 1 === CU.step ? " now" : ""}"><i>${finished
+      ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>`
+      : k + 1}</i>${label}</div>`; }).join("");
+  if (v.after) v.after();
+  cuTick();
+}
+function cuGo(step){ CU.step = Math.max(1, Math.min(4, step)); cuRender(); }
+
+/* The live bits: bar, counts, status chip and picture. Cheap, so it runs on every poll. */
+function cuTick(){
+  const p = CU.prog || {}, bar = $("#cuBar");
+  if (bar){
+    bar.style.transform = p.total ? `scaleX(${(p.done / p.total).toFixed(3)})` : "scaleX(.06)";
+    $("#cuBusyCount").textContent = p.total ? `${p.done} / ${p.total}` : "";
+    $("#cuBusyText").textContent = p.phase === "indexing" ? "Looking at what is already sorted"
+      : p.phase === "scanning" ? "Reading loose files" : p.phase === "cleaning" ? "Moving files" : "Starting";
+  }
+  const n = CU.items.length, st = $("#cuState");
+  let text = CU.plan ? plural(n, "loose file") : "Not scanned yet", tone = "";
+  if (CU.phase === "scanning") text = p.phase === "scanning" && p.total ? `Reading ${p.done} / ${p.total}` : "Reading Downloads";
+  else if (CU.phase === "cleaning") text = p.phase === "cleaning" && p.total ? `Cleaning ${p.done} / ${p.total}` : "Getting ready";
+  else if (CU.step === 2 && CU.plan && !n){ text = "Already tidy"; tone = "teal"; }
+  else if (CU.step === 3) text = `${cuOn().length} of ${n} ticked`;
+  else if (CU.step === 4 && CU.undo) text = CU.undo.ok ? "Put back" : "Not undone";
+  else if (CU.step === 4 && CU.result){ text = CU.result.errors ? `${CU.result.errors} not moved` : "Tidy"; tone = CU.result.errors ? "amber" : "teal"; }
+  st.textContent = text; st.className = "state" + (tone ? " " + tone : "");
+  cuPicture();
+}
+function cuTicked(){
+  const on = cuOn().length;
+  $("#cuTicked").textContent = `${on} of ${CU.items.length} ticked`;
+  $("#cuNextText").textContent = on ? "Clean up " + plural(on, "file") : "Nothing selected";
+  $("#cuNext").toggleAttribute("disabled", !on);
+  cuTick();
+}
+
+/* The picture. At most 24 chips, each one a real file from the plan, shared out by destination:
+   boxes for the five destinations with the most files (the fifth becomes "N more folders" when
+   there are more) plus the Trash. The status chip carries the true numbers. */
+function cuBuildPicture(){
+  const boxes = [], chips = [], n = CU.items.length;
+  if (n){
+    const groups = new Map(), trash = [];
+    CU.items.forEach(it => {
+      if (it.kind === "duplicate") return trash.push(it);
+      const k = it.folder.split("/")[0] || "Other";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(it); });
+    let dests = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+    if (dests.length > 5){ const rest = dests.slice(4); dests = dests.slice(0, 4).concat([[`${rest.length} more folders`, rest.flatMap(d => d[1])]]); }
+    dests.forEach(([label, items], k) => boxes.push({label, items, x: (k % 2) * 136, y: 104 + Math.floor(k / 2) * 46}));
+    boxes.push({label: trashName(), items: trash, trash: true, x: 136, y: 196});
+    const cap = Math.min(24, n), shares = boxes.map(b => b.items.length ? Math.max(1, Math.round(cap * b.items.length / n)) : 0);
+    while (shares.reduce((a, b) => a + b, 0) > cap) shares[shares.indexOf(Math.max(...shares))]--;
+    boxes.forEach((b, i) => { for (let j = 0; j < shares[i]; j++) chips.push({item: b.items[Math.floor(j * b.items.length / shares[i])], box: b}); });
+    chips.sort((a, b) => CU.items.indexOf(a.item) - CU.items.indexOf(b.item));  // pile order = plan order
+  }
+  CU.boxes = boxes; CU.chips = chips;
+  $(".pic").classList.toggle("bare", !boxes.length);
+  $("#cuSlots").innerHTML = boxes.map(b => `<div class="slot${b.trash ? " trash" : ""}" style="left:${b.x}px;top:${b.y}px" title="${esc(b.label)}">${esc(b.label)}</div>`).join("");
+  $("#cuChips").innerHTML = chips.map(() => `<span class="chip new"></span>`).join("");
+}
+function cuPicture(){
+  const p = CU.prog || {};
+  if (!CU.items.length && CU.phase === "scanning"){   // grey chips while reading: one per file, up to 24
+    const want = Math.min(24, p.phase === "scanning" ? p.total || 0 : 0);
+    if (CU.chips.length !== want){ CU.chips = Array.from({length: want}, () => ({})); $("#cuChips").innerHTML = CU.chips.map(() => `<span class="chip new"></span>`).join(""); }
+  }
+  const ticked = CU.chips.filter(c => c.item && c.item.on);
+  let moved = 0;
+  if (CU.step === 4 && !CU.undo){
+    if (CU.phase === "cleaning") moved = p.phase === "cleaning" && p.total ? Math.round(ticked.length * p.done / p.total) : 0;
+    else if (CU.result) moved = ticked.length;
+  }
+  const landed = new Set(ticked.slice(0, moved)), inBox = new Map(), els = $("#cuChips").children;
+  CU.chips.forEach((c, k) => {
+    const el = els[k]; if (!el) return;
+    let x = 12 + (k % 8) * 30, y = 26 + Math.floor(k / 8) * 20, turn = (k * 37) % 25 - 12;
+    if (landed.has(c)){ const j = inBox.get(c.box) || 0; inBox.set(c.box, j + 1); x = c.box.x + 88 - Math.min(j, 4) * 5; y = c.box.y + 9; turn = 0; }
+    el.style.transform = `translate(${x}px,${y}px) rotate(${turn}deg)`;
+    el.style.transitionDelay = landed.has(c) ? Math.min(inBox.get(c.box), 8) * 40 + "ms" : "0ms";
+    const tone = !c.item ? "" : c.item.kind === "duplicate" ? " trash" : c.item.kind === "unzip" ? " unzip" : " keep";
+    el.className = "chip" + (el.classList.contains("new") ? " new" : "") + tone + (c.item && !c.item.on ? " off" : "");
+  });
+  [...$("#cuSlots").children].forEach((el, i) => el.classList.toggle("lit", inBox.has(CU.boxes[i])));
+  const r = CU.result, n = CU.items.length;
+  $("#cuPileNote").textContent = CU.phase === "scanning" ? (p.phase === "scanning" && p.total ? plural(p.total, "file") : "Reading...")
+    : !CU.plan ? "Not scanned yet"
+    : CU.step === 4 && r && !CU.undo && !cuWorking() ? `${n - cuOn().length + (r.skipped || 0) + (r.errors || 0)} left`
+    : plural(n, "file");
+}
+
+function cuPoll(on){
+  clearInterval(CU.poll); CU.poll = null;
+  if (on) CU.poll = setInterval(async () => { CU.prog = await api("cleanup_progress"); if (cuWorking()) cuTick(); }, 250);
+}
+async function cuScan(){
+  Object.assign(CU, {step: 2, phase: "scanning", prog: null, plan: null, items: [], result: null, undo: null, error: ""});
+  cuBuildPicture(); cuRender(); cuPoll(true);
   let r;
-  try { r = await api("apply_cleanup", paths); } finally { setCleanupBusy(false); }
-  if (!r.ok){ toast(r.error, true); return; }
-  const parts = [];
-  if (r.duplicates) parts.push(`${r.duplicates} duplicate${r.duplicates>1?"s":""} moved to the ${esc(S.trashName)}`);
-  if (r.unzipped) parts.push(`${r.unzipped} archive${r.unzipped>1?"s":""} unzipped`);
-  if (r.skipped) parts.push(`${r.skipped} left alone`);
-  $("#cuOut").innerHTML = `<div class="card"><div class="cu-done">
-      <div class="ic" style="width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:var(--teal);border:1px solid rgba(46,211,183,.3)"><svg width="22" height="22"><use href="#i-check"/></svg></div>
-      <div style="flex:1"><div class="big">Cleaned up ${r.sorted} file${r.sorted===1?"":"s"}</div>
-        <div class="hint" style="margin:2px 0 0">${parts.join(" · ") || "Everything is in its folder now."}</div></div>
-      <button class="btn" id="cuUndoNow"><svg width="15" height="15"><use href="#i-undo"/></svg>Undo entire cleanup</button></div>
-    ${r.errors ? `<div class="callout warn"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${r.errors} file(s) could not be moved (open in another app?):<br>${r.errorList.map(esc).join("<br>")}</div></div>` : ""}
-  </div>`;
-  $("#cuUndoNow").onclick = () => undoCleanup(r.batch);
-  const st = await api("get_state"); renderUndoBox(st.lastCleanup); renderActivity(st.activity);
+  try { r = await api("scan_downloads"); } catch (e) { r = {ok: false, error: String(e)}; }
+  finally { cuPoll(false); CU.phase = "idle"; CU.prog = null; }
+  if (!r.ok){ CU.error = r.error; cuGo(1); return; }
+  CU.folder = r.folder; CU.plan = r; CU.items = r.items.map(i => ({...i, on: true}));
+  cuBuildPicture(); cuRender();
 }
+async function cuApply(){
+  const paths = cuOn().map(i => i.path); if (!paths.length) return;
+  Object.assign(CU, {step: 4, phase: "cleaning", prog: null, result: null, undo: null});
+  cuRender(); cuPoll(true);
+  let r;
+  try { r = await api("apply_cleanup", paths); } catch (e) { r = {ok: false, error: String(e)}; }
+  finally { cuPoll(false); CU.phase = "idle"; CU.prog = null; }
+  if (!r.ok){ toast(r.error, true); cuGo(3); return; }
+  CU.result = r; cuRender();
+  const st = await api("get_state"); CU.last = st.lastCleanup; renderActivity(st.activity);
+}
+async function cuUndo(batch, fromResult){
+  const r = await api("undo_cleanup", batch);
+  if (fromResult){ CU.undo = r; cuRender(); } else toast(r.message, !r.ok);
+  const st = await api("get_state"); CU.last = st.lastCleanup; renderActivity(st.activity);
+  if (CU.step === 1) cuRender();
+}
+function renderUndoBox(last){ CU.last = last; if (CU.step === 1 && !cuWorking()) cuRender(); }
+cuBuildPicture(); cuRender();
 
 /* ---------- about ---------- */
 let ABOUT = null;
@@ -1395,7 +1626,7 @@ $("#testAi").onclick = async () => {
   S = await api("get_state");
   $("#ver").textContent = "v" + S.version;
   fill(S); saved = snapshot(); changed(); renderActivity(S.activity);
-  $("#cuFolder").textContent = S.watchDisplay; renderUndoBox(S.lastCleanup); loadAbout();
+  CU.folder = S.watchDisplay; $("#cuTrashLabel").textContent = "To the " + S.trashName; renderUndoBox(S.lastCleanup); loadAbout();
   if (S.initialTab) show(S.initialTab);
   if (S.settingsProblem) toast("settings.yaml has a mistake, showing defaults: " + S.settingsProblem, true);
   setInterval(async () => { if (!document.hidden) renderActivity(await api("get_activity")); }, 8000);
