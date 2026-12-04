@@ -413,6 +413,109 @@ def _mac_bring_to_front() -> None:
     AppHelper.callAfter(activate)
 
 
+SIDEBAR_WIDTH = 210      # .app grid column in PAGE
+CHROME_HEIGHT = 44       # room above the sidebar for the traffic-light buttons (.mac .side padding)
+
+
+_MAC_OBSERVERS: list = []  # keeps the window notification observers alive
+_MAC_STYLED: list = []     # windows that already have them
+
+
+def _mac_clear_title_bar(win) -> None:
+    """macOS paints a solid band and a blur layer behind the traffic lights even when the title bar
+    is transparent. Clear both so the page shows through, like PC Bridge's window."""
+    import AppKit
+
+    button = win.standardWindowButton_(AppKit.NSWindowCloseButton)
+    bar = button.superview() if button is not None else None
+    container = bar.superview() if bar is not None else None
+    if container is None or container.layer() is None or bar.layer() is None:
+        return
+    container.layer().setBackgroundColor_(None)
+    for layer in bar.layer().sublayers() or []:
+        if layer.className() == "CABackdropLayer":
+            layer.setHidden_(True)
+
+
+def _mac_style_window() -> None:
+    """No title bar: the page fills the window and the traffic-light buttons sit over the sidebar,
+    the same frame as PC Bridge. The window background is the page's base colour, so resizing never
+    shows a light edge."""
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+    except Exception:
+        return
+
+    def style() -> None:
+        try:
+            dark = AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua)
+            base = AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(7 / 255, 10 / 255, 20 / 255, 1.0)  # --bg
+            center = AppKit.NSNotificationCenter.defaultCenter()
+            for win in AppKit.NSApplication.sharedApplication().windows():
+                win.setAppearance_(dark)
+                win.setBackgroundColor_(base)
+                win.setStyleMask_(win.styleMask() | AppKit.NSWindowStyleMaskFullSizeContentView)
+                win.setTitlebarAppearsTransparent_(True)
+                win.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+                _mac_clear_title_bar(win)
+                # AppKit repaints the band on resize and focus changes: clear it again each time.
+                if win not in _MAC_STYLED:
+                    _MAC_STYLED.append(win)
+                    for name in (AppKit.NSWindowDidResizeNotification, AppKit.NSWindowDidEndLiveResizeNotification,
+                                 AppKit.NSWindowDidBecomeKeyNotification, AppKit.NSWindowDidResignKeyNotification,
+                                 AppKit.NSWindowDidChangeScreenNotification):
+                        _MAC_OBSERVERS.append(center.addObserverForName_object_queue_usingBlock_(
+                            name, win, AppKit.NSOperationQueue.mainQueue(), lambda _note, w=win: _mac_clear_title_bar(w)))
+        except Exception:
+            log.debug("Could not style the Settings window", exc_info=True)
+
+    AppHelper.callAfter(style)
+
+
+def _mac_patch_web_view() -> None:
+    """Two fixes to pywebview's Mac web view, the same options PC Bridge sets in Tauri:
+    - the first click counts even when TidyDrop is not the active app (acceptFirstMouse), so buttons
+      work right away instead of the first click only bringing the window forward;
+    - pressing on the empty top of the sidebar, under the traffic lights, drags the window natively
+      (as smooth as a real title bar) and a double-click zooms it."""
+    try:
+        import objc
+        from webview.platforms.cocoa import BrowserView
+    except Exception:
+        return
+    host = BrowserView.WebKitHost
+    if getattr(host, "_tidydrop_patched", False):
+        return
+    original_mouse_down = host.__dict__.get("mouseDown_")
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def mouseDown_(self, event):
+        window = self.window()
+        if window is not None:
+            point = event.locationInWindow()
+            from_top = window.contentView().frame().size.height - point.y
+            if 0 <= from_top < CHROME_HEIGHT and point.x < SIDEBAR_WIDTH:
+                if event.clickCount() == 2:
+                    window.performZoom_(None)
+                else:
+                    window.performWindowDragWithEvent_(event)
+                return
+        if original_mouse_down is not None:
+            original_mouse_down(self, event)
+
+    try:
+        objc.classAddMethods(host, [
+            objc.selector(acceptsFirstMouse_, selector=b"acceptsFirstMouse:", signature=b"Z@:@"),
+            objc.selector(mouseDown_, selector=b"mouseDown:", signature=b"v@:@"),
+        ])
+        host._tidydrop_patched = True
+    except Exception:
+        log.debug("Could not set up the Settings web view", exc_info=True)
+
+
 def run_web_settings(folder: Path, tab: str | None = None) -> bool:
     """Show the window. Returns False if the system web view can't be used."""
     try:
@@ -421,20 +524,29 @@ def run_web_settings(folder: Path, tab: str | None = None) -> bool:
         log.info("pywebview not available: %s", exc)
         return False
 
+    if sys.platform == "darwin":
+        _mac_patch_web_view()
     api = SettingsApi(folder)
     api._initial_tab = tab if tab in ("activity", "cleanup", "general", "ai", "about") else None
     try:
         window = webview.create_window(
-            f"{APP_NAME} Settings", html=PAGE, js_api=api,
+            f"{APP_NAME} Settings", html=PAGE.replace('<html lang="en">', '<html lang="en" class="mac">', 1)
+            if sys.platform == "darwin" else PAGE, js_api=api,
             width=920, height=640, min_size=(760, 560),
             # Windows: start in front for a moment. Not on a Mac, where a floating window
             # of an app that isn't active yet swallows clicks; it is activated instead.
-            background_color="#04060b", on_top=sys.platform == "win32", text_select=False,
+            background_color="#070a14", on_top=sys.platform == "win32", text_select=False,
+            # Mac: stay hidden until the page is ready, so the window never shows a blank frame
+            # that ignores clicks; it appears with every button working.
+            hidden=sys.platform == "darwin",
         )
     except Exception as exc:
         log.warning("Could not create the Settings window: %s", exc)
         return False
     api._window = window
+    # The empty parts of the top bar move the window; its buttons and the status pill stay clickable.
+    if isinstance(getattr(webview, "settings", None), dict):
+        webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
 
     def release_on_top() -> None:
         time.sleep(0.8)
@@ -446,7 +558,13 @@ def run_web_settings(folder: Path, tab: str | None = None) -> bool:
     if sys.platform == "win32":
         window.events.shown += lambda *a: threading.Thread(target=release_on_top, daemon=True).start()
     elif sys.platform == "darwin":
-        window.events.shown += lambda *a: _mac_bring_to_front()
+        before_show = getattr(window.events, "before_show", None)  # pywebview 5+: no light flash
+        if before_show is not None:
+            before_show += lambda *a: _mac_style_window()
+        window.events.shown += lambda *a: (_mac_style_window(), _mac_bring_to_front())
+        # pywebview puts the real web view into the window only when the page has loaded: set the
+        # window up again then, and show it (it starts hidden, see create_window).
+        window.events.loaded += lambda *a: (_mac_style_window(), window.show())
     try:
         webview.start(private_mode=True)
     except Exception as exc:
@@ -467,190 +585,273 @@ PAGE = r"""<!doctype html>
 <meta name="copyright" content="__COPYRIGHT__ (__PROJECT_URL__)">
 <title>TidyDrop Settings</title>
 <style>
+/* ------------------------------------------------------------------ tokens */
 :root{
-  --bg:#04060b; --panel:#070b15; --line:rgba(185,206,245,.10); --line2:rgba(185,206,245,.14);
-  --text:#e9eefb; --soft:#b8c3dc; --muted:#8693b1; --dim:#5f6b89;
+  /* in the page today, unchanged */
+  --text:#e9eefb; --soft:#b8c3dc;
   --teal:#2ed3b7; --teal-d:rgba(46,211,183,.14); --cyan:#72ceff; --amber:#f5a623; --rose:#ff5e7e;
   --ui:"SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Display","Segoe UI",sans-serif;
   --mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+
+  /* in the page today, new values */
+  --bg:#070a14;                      /* was #04060b. The base colour under the glows. */
+  --panel:rgba(255,255,255,.055);    /* was #070b15. Panels are see-through now. */
+  --line:rgba(255,255,255,.08);      /* hairlines inside panels */
+  --line2:rgba(255,255,255,.16);     /* control outlines */
+  --muted:#a9b3cc;                   /* was #8693b1. Lighter, because text now sits on colour. */
+  --dim:#8792ad;                     /* was #5f6b89. Placeholders and decoration only. */
+
+  /* new: surfaces (white at low strength over the glow) */
+  --glass-0:rgba(255,255,255,.03);   /* sidebar */
+  --glass-1:rgba(255,255,255,.055);  /* panels, lanes */
+  --glass-2:rgba(255,255,255,.08);   /* cards, tiles, buttons */
+  --glass-3:rgba(255,255,255,.11);   /* chips, pills, hover */
+  --glass-4:rgba(255,255,255,.15);   /* selected item */
+  --track:rgba(255,255,255,.13);     /* progress and switch tracks */
+  --well:rgba(0,0,0,.28);            /* inputs, code, segmented tracks */
+  --solid:#0f1828;                   /* things that float over scrolling content */
+
+  /* new: tinted fills and the light text that goes on them */
+  --teal-tint:rgba(46,211,183,.20);  --teal-text:#d9fff7;
+  --cyan-tint:rgba(114,206,255,.20); --cyan-text:#cfeeff;
+  --amber-tint:rgba(245,166,35,.20); --amber-text:#f7d49a;
+  --rose-tint:rgba(255,94,126,.20);  --rose-text:#ffc0cd;
+  --grey:#9ca3af;                    /* paused, waiting */
+  --on-accent:#04110e;               /* text on a teal or cyan fill */
+
+  /* new: shapes */
+  --r-panel:20px; --r-card:16px; --r-row:14px; --r-control:10px; --r-pill:999px;
+
+  /* new: motion */
+  --spring:cubic-bezier(.34,1.56,.64,1);      /* press, switches, sliding pills */
+  --spring-soft:cubic-bezier(.34,1.4,.64,1);  /* things popping in */
+  --ease-out:cubic-bezier(.2,.9,.2,1);        /* pages and panels arriving */
+  --ease-bar:cubic-bezier(.34,1.3,.64,1);     /* progress widths */
 }
+
+/* ====================================================================== */
+/* PART 1: the page as it is today, in glass                              */
+/* ====================================================================== */
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);
+html{height:100%;background:var(--bg)}
+body{margin:0;height:100%;background:transparent;color:var(--text);font:13px/1.45 var(--ui);
   -webkit-font-smoothing:antialiased;overflow:hidden;user-select:none}
 svg{flex:none}
+
+/* The colour glows behind everything. Three soft circles that drift slowly.
+   They are plain gradients moved with transform, which is cheap to draw.
+   Their strength is set so --muted text on a panel keeps a contrast of 4.5:1 or more
+   even at the centre of a glow. If you make them stronger, check that again. */
+body::before,body::after,.app::before{content:"";position:fixed;z-index:-1;width:420px;height:420px;border-radius:50%;
+  pointer-events:none;transform:scale(var(--s));will-change:transform;animation:drift 18s ease-in-out infinite}
+body::before{left:-90px;top:-150px;--s:2.1;background:radial-gradient(closest-side,rgba(13,148,136,.40),rgba(13,148,136,0))}
+body::after{right:-110px;bottom:-170px;--s:2;animation-delay:-7s;background:radial-gradient(closest-side,rgba(14,165,233,.30),rgba(14,165,233,0))}
+.app::before{left:54%;top:-250px;--s:1.5;animation-delay:-12s;background:radial-gradient(closest-side,rgba(109,40,217,.28),rgba(109,40,217,0))}
+@keyframes drift{0%,100%{transform:scale(var(--s))}50%{transform:translate(34px,26px) scale(calc(var(--s) * 1.07))}}
+
 .app{display:grid;grid-template-columns:210px 1fr;height:100vh}
+
 /* ---------- sidebar ---------- */
-.side{background:linear-gradient(180deg,#0b101e 0%,#070a13 100%);border-right:1px solid var(--line);
-  display:flex;flex-direction:column;padding:18px 12px 14px}
+.side{background:var(--glass-0);border-right:1px solid var(--line);display:flex;flex-direction:column;
+  padding:18px 12px 14px;height:100vh;min-height:0;overflow:auto}
 .brand{display:flex;align-items:center;gap:10px;padding:2px 8px 18px}
-.mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
-  background:linear-gradient(180deg,#121a2e,#080c17);border:1px solid var(--line2);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 0 18px rgba(46,211,183,.12)}
-.brand b{font-size:15px;letter-spacing:.2px}
-.ver{font:500 12px var(--mono);color:var(--muted);border:1px solid var(--line2);border-radius:6px;padding:0 6px;margin-left:auto}
+/* Mac: no title bar. The traffic-light buttons sit over the top of the sidebar (CHROME_HEIGHT in Python). */
+.mac .side{padding-top:50px}
+.mark{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;background:var(--glass-2);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 22px rgba(46,211,183,.22)}
+.brand b{font-size:15px;font-weight:800}
+.ver{font:500 11.5px var(--mono);color:var(--soft);background:var(--glass-3);border-radius:var(--r-pill);padding:1px 8px;margin-left:auto}
 .nav{display:flex;flex-direction:column;gap:4px}
-.nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;
-  color:var(--soft);font-size:13px;border:1px solid transparent;transition:background .15s,color .15s,border-color .15s}
-.nav button:hover{background:rgba(185,206,245,.05);color:var(--text)}
-.nav button.on{background:linear-gradient(180deg,rgba(46,211,183,.13),rgba(46,211,183,.05));
-  border-color:rgba(46,211,183,.30);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border-radius:var(--r-control);
+  color:var(--text);font-size:13.5px;font-weight:500;white-space:nowrap;transition:background .25s,transform .45s var(--spring)}
+.nav button svg{color:var(--soft)}
+.nav button:hover{background:var(--glass-2)}
+.nav button:active{transform:scale(.97)}
+.nav button.on{background:var(--glass-4);font-weight:700;color:#fff}
 .nav button.on svg{color:var(--teal)}
-.nav .tag{margin-left:auto;font:600 12px var(--mono);color:var(--teal);background:var(--teal-d);
-  border:1px solid rgba(46,211,183,.28);border-radius:999px;padding:0 7px;line-height:18px}
-.nav .count{margin-left:auto;font:500 12px var(--mono);color:var(--soft);border:1px solid var(--line2);
-  border-radius:999px;padding:0 7px;line-height:18px}
-.safe{margin-top:auto;border:1px solid var(--line2);border-radius:12px;padding:12px;
-  background:linear-gradient(180deg,rgba(17,25,45,.7),rgba(10,15,28,.8));box-shadow:inset 0 1px 0 rgba(255,255,255,.07)}
-.safe .k{font:600 12px var(--mono);letter-spacing:.8px;color:var(--dim)}
-.safe .t{font-weight:600;margin:4px 0 2px}
+.nav .tag{margin-left:auto;font:600 10.5px var(--mono);color:var(--teal-text);background:var(--teal-tint);border-radius:var(--r-pill);padding:0 7px;line-height:20px}
+.nav .count{margin-left:auto;font:500 12px var(--mono);color:var(--text);background:var(--glass-3);border-radius:var(--r-pill);padding:0 8px;line-height:20px}
+.safe{margin-top:auto;border-radius:14px;padding:12px;background:var(--glass-1);box-shadow:inset 0 1px 0 rgba(255,255,255,.16)}
+.safe .k{font:600 11px var(--mono);letter-spacing:.08em;color:var(--muted)}
+.safe .t{font-weight:700;margin:4px 0 2px}
 .safe .z{color:var(--teal);font-size:12px;display:flex;align-items:center;gap:6px}
+
 /* ---------- main ---------- */
-.main{display:flex;flex-direction:column;min-width:0;min-height:0;height:100vh;
-  background:radial-gradient(560px 280px at 88% 0%,rgba(46,211,183,.10),transparent 70%),#070b15}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;height:100vh}
 .top{display:flex;align-items:center;gap:10px;padding:14px 22px;border-bottom:1px solid var(--line)}
-.status{display:flex;align-items:center;gap:8px;font:600 12px var(--mono);letter-spacing:.6px;
-  padding:6px 12px;border-radius:999px;border:1px solid var(--line2);background:rgba(10,15,28,.7)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 0 rgba(46,211,183,.6);
-  animation:pulse 2s infinite}
-.status.amber{color:var(--amber);border-color:rgba(245,166,35,.35)} .status.amber .dot{background:var(--amber);animation:none}
-.status.rose{color:var(--rose);border-color:rgba(255,94,126,.35)} .status.rose .dot{background:var(--rose);animation:none}
-.status.teal{color:var(--teal);border-color:rgba(46,211,183,.32)}
-@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(46,211,183,.55)}70%{box-shadow:0 0 0 8px rgba(46,211,183,0)}100%{box-shadow:0 0 0 0 rgba(46,211,183,0)}}
+.status{display:flex;align-items:center;gap:8px;font:600 12px var(--mono);letter-spacing:.04em;white-space:nowrap;
+  padding:6px 12px;border-radius:var(--r-pill);background:var(--glass-3);color:var(--text)}
+.dot{position:relative;width:8px;height:8px;border-radius:50%;background:var(--teal)}
+/* the ring grows and fades with transform and opacity only, so it runs at the screen's full refresh rate */
+.dot::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;opacity:0;will-change:transform,opacity;
+  animation:ring 2s ease-out infinite}
+@keyframes ring{0%{transform:scale(1);opacity:.5}70%,100%{transform:scale(2.25);opacity:0}}
+.status.teal{color:var(--text)}
+.status.amber{color:var(--amber-text)} .status.amber .dot{background:var(--amber)} .status.amber .dot::after{display:none}
+.status.rose{color:var(--rose-text)} .status.rose .dot{background:var(--rose)} .status.rose .dot::after{display:none}
 .grow{flex:1}
-.btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:9px;
-  font-size:13px;color:var(--soft);border:1px solid var(--line2);
-  background:linear-gradient(180deg,rgba(23,32,55,.85),rgba(12,18,32,.9));box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
-  transition:color .15s,border-color .15s,filter .15s}
-.btn:hover{color:#fff;border-color:rgba(185,206,245,.26)}
-.btn:active{filter:brightness(.9)}
-.btn.primary{color:#04110e;font-weight:600;border-color:rgba(46,211,183,.6);
-  background:linear-gradient(180deg,#45e6c9,#22b79d);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 18px rgba(46,211,183,.18)}
-.btn.primary:hover{color:#000}
-.btn.primary.idle{color:var(--soft);font-weight:500;border-color:var(--line2);
-  background:linear-gradient(180deg,rgba(23,32,55,.85),rgba(12,18,32,.9));box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
-.btn.small{padding:5px 10px;font-size:12px}
+.btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:var(--r-control);
+  font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;background:var(--glass-2);
+  box-shadow:inset 0 0 0 1px var(--line2),inset 0 1px 0 rgba(255,255,255,.14);
+  transition:transform .45s var(--spring),background .25s}
+.btn:hover{background:var(--glass-4)}
+.btn:active{transform:scale(.97)}
+.btn.primary{color:var(--on-accent);font-weight:700;background:linear-gradient(135deg,var(--teal),var(--cyan));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 10px 26px rgba(46,211,183,.26)}
+.btn.primary:hover{background:linear-gradient(135deg,#4fe3c9,#93dbff)}
+.btn.primary.idle{color:var(--text);font-weight:600;background:var(--glass-2);
+  box-shadow:inset 0 0 0 1px var(--line2),inset 0 1px 0 rgba(255,255,255,.14)}
+.btn.primary.idle:hover{background:var(--glass-4)}
+.btn.small{padding:6px 11px;font-size:12px;border-radius:9px}
 .btn[disabled]{opacity:.45;pointer-events:none}
 .content{flex:1;min-height:0;overflow:auto;padding:20px 22px 28px}
-.side{height:100vh;min-height:0;overflow:auto}
-.content::-webkit-scrollbar{width:10px}.content::-webkit-scrollbar-thumb{background:rgba(185,206,245,.12);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
-.page{display:none;animation:fade .2s ease}.page.on{display:block}
-@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-h1{font-size:19px;margin:0;letter-spacing:.1px}
-.sub{color:var(--muted);margin:4px 0 0}
+.content::-webkit-scrollbar,.cu-list::-webkit-scrollbar{width:10px;background:transparent}
+.content::-webkit-scrollbar-thumb,.cu-list::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+.page{display:none}
+.page.on{display:block;animation:rise .5s var(--ease-out)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-.02em}
+.sub{color:var(--soft);margin:4px 0 0}
 .head{display:flex;align-items:flex-end;gap:10px;margin-bottom:16px}
+
 /* ---------- cards ---------- */
-.card{position:relative;border-radius:14px;border:1px solid var(--line2);padding:16px 18px;margin-bottom:14px;
-  background:linear-gradient(180deg,rgba(17,25,45,.88) 0%,rgba(10,15,28,.94) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.11)}
-.card::after{content:"";position:absolute;left:18px;right:18px;top:-1px;height:1.5px;border-radius:2px;
-  background:linear-gradient(90deg,transparent,#2ed3b7,transparent);opacity:.75}
-.card h2{font-size:13px;margin:0 0 2px;letter-spacing:.2px}
+.card{position:relative;border-radius:var(--r-panel);padding:16px 18px;margin-bottom:14px;background:var(--glass-1);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 18px 44px rgba(0,0,0,.26)}
+/* the thin light edge of the glass: bright top-left, fading, a little light again bottom-right */
+.card::after,.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(150deg,rgba(255,255,255,.5),rgba(255,255,255,.04) 40%,rgba(255,255,255,.2));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.card h2{font-size:14px;font-weight:700;margin:0 0 2px}
 .card .hint{color:var(--muted);font-size:12px;margin:0 0 12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .grid2 .card{margin-bottom:0}
 @media (max-width:860px){.grid2{grid-template-columns:1fr}}
 .field{display:grid;grid-template-columns:150px 1fr auto;align-items:center;gap:10px;margin:10px 0}
 .field label{color:var(--soft)}
-.input{all:unset;box-sizing:border-box;width:100%;font:12.5px var(--mono);color:var(--text);padding:8px 11px;border-radius:9px;
-  background:#060a14;border:1px solid var(--line2);box-shadow:inset 0 1px 2px rgba(0,0,0,.4);user-select:text;transition:border-color .15s}
-.input:focus{border-color:rgba(46,211,183,.55);box-shadow:0 0 0 3px rgba(46,211,183,.12)}
+.input{all:unset;box-sizing:border-box;width:100%;font:12.5px var(--mono);color:var(--text);padding:9px 12px;border-radius:var(--r-control);
+  background:var(--well);box-shadow:inset 0 0 0 1px var(--line2);user-select:text;transition:box-shadow .2s}
+.input:focus{box-shadow:inset 0 0 0 1px rgba(46,211,183,.75),0 0 0 3px rgba(46,211,183,.18)}
 .input::placeholder{color:var(--dim)}
 .input.num{width:76px;text-align:center}
-select.input{appearance:none;cursor:pointer;padding-right:30px;
-  background:#060a14 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238693b1' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center}
-select.input option{background:#0b101e;color:var(--text)}
+select.input{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:30px;
+  background:var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a9b3cc' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center}
+select.input option{background:var(--solid);color:var(--text)}
 .row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
 .row:first-of-type{border-top:0}
 .row .txt{flex:1;min-width:0}
-.row .txt div{color:var(--text)}
+.row .txt div{color:var(--text);font-weight:600}
 .row .txt small{display:block;color:var(--muted);font-size:12px;margin-top:1px;overflow-wrap:anywhere}
 .inline{display:flex;align-items:center;gap:8px;color:var(--soft)}
-/* switch */
-.sw{all:unset;cursor:pointer;position:relative;width:38px;height:22px;border-radius:999px;flex:none;
-  background:#141c30;border:1px solid var(--line2);transition:background .2s,border-color .2s}
-.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#7f8aa6;
-  box-shadow:0 1px 3px rgba(0,0,0,.5);transition:transform .22s cubic-bezier(.3,.7,.2,1),background .2s}
-.sw[aria-checked="true"]{background:linear-gradient(180deg,#2ed3b7,#1fa892);border-color:rgba(46,211,183,.7)}
-.sw[aria-checked="true"]::after{transform:translateX(16px);background:#fff}
-.sw.amber[aria-checked="true"]{background:linear-gradient(180deg,#f5a623,#c98510);border-color:rgba(245,166,35,.7)}
+/* switch: the knob slides with a small overshoot */
+.sw{all:unset;cursor:pointer;position:relative;width:44px;height:26px;border-radius:var(--r-pill);flex:none;
+  background:rgba(255,255,255,.2);transition:background .3s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 3px rgba(0,0,0,.45);transition:transform .45s var(--spring)}
+.sw[aria-checked="true"]{background:var(--teal)}
+.sw[aria-checked="true"]::after{transform:translateX(18px)}
+.sw.amber[aria-checked="true"]{background:var(--amber)}
 .sw[disabled]{opacity:.4;pointer-events:none}
-.banner{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;
-  background:rgba(46,211,183,.06);border:1px solid rgba(46,211,183,.22);font:12.5px var(--mono);overflow:hidden}
-.banner .k{color:var(--teal);font-weight:600;letter-spacing:.6px;flex:none}
-.banner .from{color:var(--dim);text-decoration:line-through;flex:none}
-.banner .to{color:#fff;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.banner{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:12px;
+  background:rgba(46,211,183,.10);box-shadow:inset 0 0 0 1px rgba(46,211,183,.28);font:12.5px var(--mono);overflow:hidden}
+.banner .k{color:var(--teal);font-weight:600;letter-spacing:.06em;flex:none}
+.banner .from{color:var(--muted);flex:none}
+.banner .to{color:#fff;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .arrow{color:var(--teal);flex:none}
-.pill{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--mono);letter-spacing:.6px;border-radius:999px;padding:3px 10px}
-.pill.teal{color:var(--teal);background:var(--teal-d);border:1px solid rgba(46,211,183,.32)}
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--mono);letter-spacing:.04em;border-radius:var(--r-pill);padding:4px 11px}
+.pill.teal{color:var(--teal-text);background:var(--teal-tint)}
 .mono{font-family:var(--mono)}
-.callout{display:flex;gap:10px;padding:12px 14px;border-radius:10px;margin-top:12px;font-size:12.5px;line-height:1.5}
-.callout.warn{background:rgba(245,166,35,.07);border:1px solid rgba(245,166,35,.28);color:#f7d49a}
-.callout.err{background:rgba(255,94,126,.07);border:1px solid rgba(255,94,126,.28);color:#ffc0cd}
-.callout code{font:12px var(--mono);color:#fff;background:rgba(255,255,255,.06);padding:1px 6px;border-radius:5px}
+.callout{display:flex;gap:10px;padding:12px 14px;border-radius:12px;margin-top:12px;font-size:12.5px;line-height:1.5}
+.callout.warn{background:rgba(245,166,35,.12);box-shadow:inset 0 0 0 1px rgba(245,166,35,.32);color:var(--amber-text)}
+.callout.err{background:rgba(255,94,126,.12);box-shadow:inset 0 0 0 1px rgba(255,94,126,.32);color:var(--rose-text)}
+.callout code{font:12px var(--mono);color:#fff;background:var(--glass-3);padding:1px 6px;border-radius:5px}
+
 /* ---------- activity ---------- */
 .list{display:flex;flex-direction:column;gap:8px}
-.item{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;border:1px solid var(--line2);
-  background:linear-gradient(180deg,rgba(15,22,40,.85),rgba(9,13,25,.92));box-shadow:inset 0 1px 0 rgba(255,255,255,.07);
-  transition:border-color .15s}
-.item:hover{border-color:rgba(185,206,245,.24)}
+.item{content-visibility:auto;contain-intrinsic-size:auto 64px;display:flex;align-items:center;gap:14px;padding:11px 14px;border-radius:var(--r-card);background:var(--glass-1);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.07);transition:background .25s}
+.item:hover{background:var(--glass-2)}
 .item .body{flex:1;min-width:0}
 .names{display:flex;align-items:center;gap:8px;min-width:0}
-.names .old{font:12.5px var(--mono);color:var(--dim);text-decoration:line-through;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%}
-.names .new{font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.meta{display:flex;align-items:center;gap:12px;margin-top:5px;font:12px var(--mono);color:var(--muted);flex-wrap:wrap}
-.meta .path{color:var(--cyan)}
-.badge{letter-spacing:.5px;color:var(--soft);text-transform:uppercase}
-.badge.dup{color:var(--amber)} .badge.exp{color:var(--rose)} .badge.zip{color:var(--teal)}
-.item.undone{opacity:.5}
+.names .old{font:12.5px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%}
+.names .new{font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{display:flex;align-items:center;gap:10px;margin-top:5px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.meta .path{font-family:var(--mono);color:var(--cyan)}
+.badge{font-size:11px;font-weight:700;padding:1px 8px;border-radius:var(--r-pill);color:var(--teal-text);background:var(--teal-tint)}
+.badge.zip{color:var(--cyan-text);background:var(--cyan-tint)}
+.badge.dup{color:var(--amber-text);background:var(--amber-tint)}
+.badge.exp{color:var(--rose-text);background:var(--rose-tint)}
+.item.undone{opacity:.55}
 .item .acts{display:flex;gap:6px}
 .empty{text-align:center;padding:46px 20px}
-.empty .ic{width:54px;height:54px;margin:0 auto 14px;border-radius:14px;display:grid;place-items:center;
-  border:1px solid var(--line2);background:linear-gradient(180deg,#121a2e,#080c17);color:var(--teal)}
-.empty h3{margin:0 0 6px;font-size:15px}
-.empty p{color:var(--muted);margin:0 auto;max-width:420px}
+.empty .ic{width:54px;height:54px;margin:0 auto 14px;border-radius:16px;display:grid;place-items:center;
+  background:var(--glass-2);box-shadow:inset 0 1px 0 rgba(255,255,255,.25);color:var(--teal)}
+.empty h3{margin:0 0 6px;font-size:16px;font-weight:800}
+.empty p{color:var(--soft);margin:0 auto;max-width:420px}
+
 /* ---------- AI ---------- */
 .ai-head{display:flex;align-items:center;gap:14px}
-.ai-head .ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:var(--teal);
-  border:1px solid rgba(46,211,183,.3);background:radial-gradient(circle at 50% 30%,rgba(46,211,183,.18),rgba(8,12,23,.9))}
-.ai-head .small{font:12px var(--mono);color:var(--muted);letter-spacing:.5px;margin-top:6px}
+.ai-head .ic{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;color:var(--teal);
+  background:rgba(46,211,183,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.ai-head .small{font:11.5px var(--mono);color:var(--muted);letter-spacing:.05em;margin-top:6px}
 .result{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-top:12px}
-.result .box{border-radius:10px;border:1px solid var(--line2);background:#060a14;padding:10px 12px;min-width:0}
-.result .box .k{font:600 12px var(--mono);color:var(--dim);letter-spacing:.6px}
+.result .box{border-radius:12px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line2);padding:10px 12px;min-width:0}
+.result .box .k{font:600 11px var(--mono);color:var(--muted);letter-spacing:.06em}
 .result .box .v{font:12.5px var(--mono);margin-top:4px;overflow-wrap:anywhere}
-.result .box.after{border-color:rgba(46,211,183,.35)} .result .box.after .v{color:#fff;font-weight:600}
+.result .box.after{box-shadow:inset 0 0 0 1px rgba(46,211,183,.6)}
+.result .box.after .v{color:var(--teal);font-weight:700}
 .timing{font:12px var(--mono);color:var(--muted);margin-top:8px}
 .loading{display:inline-flex;gap:4px;align-items:center}
-.loading i{width:6px;height:6px;border-radius:50%;background:var(--teal);animation:blink 1s infinite}
+.loading i{width:6px;height:6px;border-radius:50%;background:var(--teal);animation:blink 1.2s infinite}
 .loading i:nth-child(2){animation-delay:.15s}.loading i:nth-child(3){animation-delay:.3s}
-@keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
+@keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+
 /* ---------- clean up ---------- */
-.bar-track{height:6px;border-radius:6px;background:#0a1020;border:1px solid var(--line);margin-top:12px;overflow:hidden}
-.bar-fill{height:100%;width:0;background:linear-gradient(90deg,#2ed3b7,#72ceff);transition:width .25s ease}
+.bar-track{height:6px;border-radius:3px;background:var(--track);margin-top:12px;overflow:hidden}
+/* The fill grows with scaleX (set from the script) and the light band slides with translateX:
+   no layout or repaint per frame, so both run at the screen's full refresh rate. */
+.bar-fill{position:relative;height:100%;width:100%;overflow:hidden;background:linear-gradient(90deg,var(--teal),var(--cyan));
+  transform:scaleX(0);transform-origin:0 50%;will-change:transform;transition:transform .5s var(--ease-bar)}
+.bar-fill::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(232,251,255,.8),transparent);
+  transform:translateX(-100%);animation:sweep 1.6s linear infinite}
+@keyframes sweep{to{transform:translateX(100%)}}
 .stats{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px}
-.stat{display:inline-flex;align-items:center;gap:8px;padding:5px 11px;border-radius:999px;border:1px solid var(--line2);
-  background:#0a1020;font-size:12px;color:var(--soft)}
-.stat b{font:600 12px var(--mono);color:#fff}
-.stat.teal{border-color:rgba(46,211,183,.35)} .stat.teal b{color:var(--teal)}
-.stat.amber{border-color:rgba(245,166,35,.35)} .stat.amber b{color:var(--amber)}
+.stat{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 11px;border-radius:var(--r-pill);
+  background:var(--glass-3);font-size:12px;font-weight:600;color:var(--text)}
+.stat b{font:700 12px var(--mono);color:#fff}
+.stat.teal{background:var(--teal-tint);color:var(--teal-text)}
+.stat.amber{background:var(--amber-tint);color:var(--amber-text)}
 .stat.cyan b{color:var(--cyan)}
 .cu-tools{display:flex;align-items:center;gap:10px;margin:4px 0 10px}
 .cu-list{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow-y:auto;overflow-x:hidden;padding-right:4px}
-.cu-list::-webkit-scrollbar,.content::-webkit-scrollbar{width:10px;background:transparent}
-.cu-list::-webkit-scrollbar-thumb{background:rgba(185,206,245,.14);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
-.cu-row{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;
-  border:1px solid var(--line);background:rgba(9,13,25,.7)}
-.cu-row.off{opacity:.45}
-.cu-row input{width:16px;height:16px;accent-color:#2ed3b7;cursor:pointer;margin:0}
+.cu-row{content-visibility:auto;contain-intrinsic-size:auto 54px;display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:12px;padding:9px 12px;border-radius:12px;
+  background:var(--glass-1);transition:background .25s,opacity .25s}
+.cu-row:hover{background:var(--glass-3)}
+.cu-row.off{opacity:.5}
+.cu-row input{width:18px;height:18px;accent-color:#2ed3b7;cursor:pointer;margin:0}
 .cu-row .names{min-width:0}
 .cu-row .meta{margin-top:3px}
 .cu-done{display:flex;align-items:center;gap:14px}
-.cu-done .big{font-size:15px;font-weight:600}
-/* ---------- toast ---------- */
-.toast{position:fixed;right:20px;bottom:20px;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:10px;
-  font-size:13px;background:#0b1424;border:1px solid rgba(46,211,183,.45);color:#d9fff7;box-shadow:0 10px 30px rgba(0,0,0,.45);
-  transform:translateY(14px);opacity:0;pointer-events:none;transition:all .22s ease;max-width:520px}
+.cu-done .big{font-size:16px;font-weight:800}
+
+/* ---------- toast (floats over the page, so it is solid) ---------- */
+.toast{position:fixed;right:20px;bottom:20px;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;
+  font-size:13px;background:var(--solid);color:var(--teal-text);
+  box-shadow:inset 0 0 0 1px rgba(46,211,183,.5),0 16px 40px rgba(0,0,0,.5);
+  transform:translateY(14px) scale(.96);opacity:0;pointer-events:none;
+  transition:transform .45s var(--spring),opacity .25s;max-width:520px}
 .toast.show{transform:none;opacity:1}
-.toast.err{border-color:rgba(255,94,126,.5);color:#ffd3dc}
+.toast.err{box-shadow:inset 0 0 0 1px rgba(255,94,126,.55),0 16px 40px rgba(0,0,0,.5);color:#ffd3dc}
 .toast svg{color:var(--teal)} .toast.err svg{color:var(--rose)}
+
+/* ---------- keyboard focus (the page had none, because all:unset removes it) ---------- */
+.nav button:focus-visible,.btn:focus-visible,.sw:focus-visible,.cu-row input:focus-visible,
+.seg button:focus-visible,.val button:focus-visible,.tick:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+
+/* ---------- less motion ---------- */
+@media (prefers-reduced-motion:reduce){
+  body::before,body::after,.app::before,.dot::after,.page.on,.bar-fill::after,.loading i{animation:none}
+  .btn,.nav button,.sw::after,.toast,.bar-fill,.item,.cu-row{transition:none}
+}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute">
@@ -696,9 +897,9 @@ select.input option{background:#0b101e;color:var(--text)}
   </aside>
 
   <main class="main">
-    <div class="top">
+    <div class="top pywebview-drag-region">
       <div class="status teal" id="status"><span class="dot"></span><span id="statusText">WATCHING ~/Downloads</span></div>
-      <div class="grow"></div>
+      <div class="grow pywebview-drag-region"></div>
       <button class="btn" id="rulesBtn"><svg width="15" height="15"><use href="#i-file"/></svg>Open rules.yaml</button>
       <button class="btn primary idle" id="saveBtn"><svg width="15" height="15"><use href="#i-check"/></svg>Save Changes</button>
     </div>
@@ -1025,10 +1226,10 @@ function setCleanupBusy(on, text){
   clearInterval(cuPoll);
   if (on) cuPoll = setInterval(async () => {
     const p = await api("cleanup_progress");
-    if (p.total){ $("#cuBar").style.width = (100*p.done/p.total).toFixed(1)+"%"; $("#cuBusyCount").textContent = p.done + " / " + p.total; }
-    else { $("#cuBar").style.width = "6%"; $("#cuBusyCount").textContent = ""; }
+    if (p.total){ $("#cuBar").style.transform = "scaleX(" + (p.done/p.total).toFixed(3) + ")"; $("#cuBusyCount").textContent = p.done + " / " + p.total; }
+    else { $("#cuBar").style.transform = "scaleX(.06)"; $("#cuBusyCount").textContent = ""; }
   }, 300);
-  else { $("#cuBar").style.width = "0"; $("#cuBusyCount").textContent = ""; }
+  else { $("#cuBar").style.transform = "scaleX(0)"; $("#cuBusyCount").textContent = ""; }
 }
 function renderUndoBox(last){
   const box = $("#cuUndoBox");
