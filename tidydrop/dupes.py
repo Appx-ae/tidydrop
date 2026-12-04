@@ -26,24 +26,35 @@ class DuplicateFinder:
         self._lock = threading.Lock()
 
     def build(self) -> None:
+        """Index every file under the root by size. One directory read per folder: os.scandir
+        gives the entry type for free, so only files cost a stat call."""
         count = 0
-        try:
-            for dirpath, dirnames, filenames in os.walk(self.root):
-                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-                if same_path(dirpath, self.incoming):
-                    continue
-                for filename in filenames:
-                    if filename.startswith("."):
-                        continue
-                    full = os.path.join(dirpath, filename)
-                    try:
-                        size = os.path.getsize(full)
-                    except OSError:
-                        continue
-                    self.add(Path(full), size)
-                    count += 1
-        except Exception:
-            log.exception("Could not index %s for duplicates", self.root)
+        by_size: dict[int, set[str]] = {}
+        incoming = os.path.normcase(os.path.abspath(self.incoming))
+        stack = [os.fspath(self.root)]
+        while stack:
+            folder = stack.pop()
+            skip_files = os.path.normcase(os.path.abspath(folder)) == incoming
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.name.startswith("."):
+                            continue
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif not skip_files and entry.is_file():
+                                size = entry.stat().st_size
+                                if 0 < size <= self.max_bytes:
+                                    by_size.setdefault(size, set()).add(entry.path)
+                                count += 1
+                        except OSError:
+                            continue
+            except OSError:
+                if folder == os.fspath(self.root):
+                    log.exception("Could not index %s for duplicates", self.root)
+        with self._lock:
+            self._by_size = by_size
         log.info("Duplicate check ready (%d files indexed)", count)
 
     def add(self, path: Path, size: int) -> None:

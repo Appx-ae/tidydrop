@@ -15,7 +15,7 @@
 
 ## Planned
 
-- [ ] **v1.1 · Flagship Obsidian Desktop UI Redesign:** Native dark obsidian & emerald-teal Settings + Activity window matching [appx.ae/downloads/tidydrop](https://www.appx.ae/downloads/tidydrop), with live filename template preview and sleek timeline undo rows
-- [ ] **v1.1 · Visual Rule Builder:** Add and test custom `rules.yaml` rules directly inside Settings without editing YAML by hand
+- [x] **v1.1 · Flagship Obsidian Desktop UI Redesign:** Native dark obsidian & emerald-teal Settings + Activity window matching [appx.ae/downloads/tidydrop](https://www.appx.ae/downloads/tidydrop), with live filename template preview and sleek timeline undo rows
+- [x] **v1.1 · Visual Rule Builder:** Add and test custom `rules.yaml` rules directly inside Settings without editing YAML by hand
 - [ ] **v1.2 · Multiple Watched Folders:** Watch Desktop or client transfer folders alongside Downloads with per-folder rule sets
 - [ ] **v1.2 · Signed & Notarized Installers:** Apple Developer notarization and Windows code signing for zero first-run Gatekeeper / SmartScreen prompts

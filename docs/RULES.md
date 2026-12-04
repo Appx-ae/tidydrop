@@ -1,5 +1,17 @@
 # Rules & local AI guide
 
+## Rule builder (Settings → Rules)
+
+The easiest way to change rules is **Settings → Rules**:
+
+- The rules are listed in order. They are checked top to bottom and the first rule whose conditions all match wins; select a rule to move it up or down.
+- **Builder** shows the selected rule in plain words: its name, the conditions under *When all of these are true*, and under *Then* the folder it moves files to, how they are named (**Clean**, **Original** or a **Custom** template) and whether they go to the Trash / Recycle Bin after a number of days.
+- **YAML** shows exactly what will be written to `rules.yaml`.
+- **Test a file**: choose any file to see which rule wins, why, and the folder and name it would get. Nothing is moved, and unsaved changes are included.
+- **Save Changes** (or Cmd/Ctrl+S) writes the rules. Only the `rules:` list in `rules.yaml` is replaced; your categories, comments and everything above the list stay as they are. Comment lines *inside* the list are removed (the page tells you how many first). The previous file is kept as `rules.yaml.bak`.
+
+If `rules.yaml` was edited by hand while the window was open, saving stops and asks you to **Reload** first, so nothing you typed is lost.
+
 ## Custom rules (`rules.yaml`)
 
 Click **Edit rules...** from the TidyDrop tray/menu-bar icon to open your `rules.yaml` file. Changes reload automatically as soon as you save. If a typo is found, TidyDrop keeps using your last valid rules and notifies you what to fix.

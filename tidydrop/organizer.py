@@ -51,6 +51,21 @@ def send_to_trash(path: Path) -> None:
     send2trash(str(path))
 
 
+def count_actions(actions: list[dict], since: float, until: float) -> dict:
+    """What TidyDrop did between two times, from the activity log: the numbers in the weekly
+    summary and on the Settings Overview. Undone actions don't count."""
+    span = [a for a in actions if since <= float(a.get("ts") or 0) < until
+            and not a.get("undone") and not a.get("preview")]
+    rules = [a.get("rule") for a in span]
+    moves = [a for a in span if a.get("rule") not in ("Duplicate", "Unzipped", "Expired")
+             and any(op.get("op") == "move" for op in a.get("ops", []))]
+    renamed = sum(1 for a in moves for op in a["ops"][:1]
+                  if op.get("op") == "move" and Path(op["dst"]).name != Path(op["src"]).name)
+    return {"sorted": len(moves), "renamed": renamed, "unzipped": rules.count("Unzipped"),
+            "duplicates": rules.count("Duplicate"), "expired": rules.count("Expired"),
+            "freed": sum(int(a.get("size") or 0) for a in span if a.get("rule") in ("Duplicate", "Expired"))}
+
+
 class Organizer:
     def __init__(self, cfg: Config, journal: Journal, state: State, notifier: Notifier | None = None):
         self.cfg = cfg
@@ -59,6 +74,9 @@ class Organizer:
         self.notifier = notifier
         self.lock = threading.RLock()
         self._batch: str | None = None  # set while a 'Clean up my Downloads' run is in progress
+        # The file being handled right now and its step, for the Settings window's Live page.
+        self.current: dict | None = None
+        self.on_step: Callable[[], None] | None = None
         self.dupes = self._make_dupes(cfg)
 
     # ----------------------------------------------------------- setup
@@ -112,8 +130,12 @@ class Organizer:
         except Exception:
             log.debug("Notification failed", exc_info=True)
 
-    def _preview(self, message: str, quiet: bool = False, title: str | None = None, body: str | None = None) -> str:
+    def _preview(self, message: str, quiet: bool = False, title: str | None = None, body: str | None = None,
+                 record: dict | None = None) -> str:
         log.info("[preview] %s", message)
+        if record is not None:
+            # Shown in the activity log as a preview. Nothing moved, so there is nothing to undo.
+            self._record({**record, "preview": True, "ops": []})
         if not quiet:
             self.notify(title or "Preview mode", (body or message) + "\n(Preview mode: nothing was changed)")
         return message
@@ -158,26 +180,48 @@ class Organizer:
                                             kind="video" if is_video else "picture")
 
     # ----------------------------------------------------------- the pipeline
+    def _step(self, path: Path, step: str, dest: str = "") -> None:
+        """Note what is happening to a file: inspect, name, unzip or sort."""
+        self.current = {"name": path.name, "step": step, "dest": dest,
+                        "ai": bool((self.cfg.settings.get("ai") or {}).get("enabled"))}
+        if self.on_step:
+            self.on_step()
+
     def process(self, path: Path, quiet: bool = False) -> str | None:
         """Organize one file. Returns a short description, or None if the file
         isn't ours to touch. A locked file raises PermissionError (retry later)."""
+        try:
+            return self._process(path, quiet)
+        finally:
+            if self.current is not None:
+                self.current = None
+                if self.on_step:
+                    self.on_step()
+
+    def _process(self, path: Path, quiet: bool) -> str | None:
         with self.lock:
             if not self.is_candidate(path):
                 return None
             settings = self.cfg.settings
             dry = bool(settings.get("dry_run"))
+            self._step(path, "inspect")
             info = gather(path, self.cfg)
             decision = decide(info, self.cfg)
             dest_dir = self.cfg.organize_root / decision.dest
+            dest_label = self._folder_label(dest_dir)
 
             if settings.get("duplicates", "trash") == "trash":
                 original = self.dupes.find(path, info.size)
                 if original is not None:
                     where = self._rel(original)
+                    self._step(path, "sort", TRASH_NAME)
                     if dry:
                         return self._preview(f"Would remove '{path.name}' - it's a copy of {where}", quiet,
                                              f"Duplicate: {path.name}",
-                                             f"Same file already in {where}\nWould move it to the {TRASH_NAME}")
+                                             f"Same file already in {where}\nWould move it to the {TRASH_NAME}",
+                                             {"file": path.name, "rule": "Duplicate", "size": info.size,
+                                              "summary": f"Would go to the {TRASH_NAME}: a copy of {where}",
+                                              "would": {"kind": "duplicate", "dst": ""}})
                     send_to_trash(path)
                     self._record({
                         "file": path.name, "rule": "Duplicate", "size": info.size,
@@ -190,12 +234,14 @@ class Organizer:
 
             unzip_problem = None
             if settings.get("auto_extract", True) and can_extract(path):
+                self._step(path, "unzip", dest_label)
                 message = self._extract(path, info, dest_dir, dry, quiet)
                 if message:
                     return message
                 unzip_problem = "Could not unzip it, so it was moved as is"
 
             if decision.rename:
+                self._step(path, "name", dest_label)
                 new_name = build_filename(info, decision.template, settings.get("date_format") or "%Y-%m-%d",
                                           self._ai_title(info))
             else:
@@ -214,8 +260,12 @@ class Organizer:
             if dry:
                 return self._preview(f"Would move '{path.name}' -> {self._rel(target)}  [{reason}]", quiet,
                                      f"Preview: {path.name}", "Would be " + "\n".join(lines).replace(
-                                         "Renamed to:", "renamed to:", 1).replace("Moved to:", "moved to:", 1))
+                                         "Renamed to:", "renamed to:", 1).replace("Moved to:", "moved to:", 1),
+                                     {"file": path.name, "rule": decision.rule or f"Category: {info.category}",
+                                      "summary": f"Would go to {self._rel(target)}",
+                                      "would": {"kind": "move", "dst": str(target)}})
 
+            self._step(path, "sort", dest_label)
             dest_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(str(path), str(target))
             self.dupes.add(target, info.size)
@@ -237,7 +287,10 @@ class Organizer:
         if dry:
             return self._preview(f"Would unzip '{path.name}' into {self._rel(dest_dir / folder_name)}", quiet,
                                  f"Preview: {path.name}",
-                                 f"Would be unzipped into: {self._rel(dest_dir / folder_name)}")
+                                 f"Would be unzipped into: {self._rel(dest_dir / folder_name)}",
+                                 {"file": path.name, "rule": "Unzipped",
+                                  "summary": f"Would be unzipped into {self._rel(dest_dir / folder_name)}",
+                                  "would": {"kind": "unzip", "dst": str(dest_dir / folder_name)}})
         try:
             out = extract_archive(path, dest_dir, folder_name, int(settings.get("max_extract_mb", 4096)) * 1024 * 1024)
         except (ArchiveError, zipfile.BadZipFile, tarfile.TarError, OSError, RuntimeError, EOFError) as exc:
@@ -471,24 +524,19 @@ class Organizer:
         if now - last < SUMMARY_EVERY:
             return None
         self.state.set("last_summary", now)
-        week = [a for a in self.journal.actions() if last <= float(a.get("ts") or 0) < now and not a.get("undone")]
-        rules = [a.get("rule") for a in week]
-        duplicates, unzipped, expired = rules.count("Duplicate"), rules.count("Unzipped"), rules.count("Expired")
-        moves = [a for a in week if a.get("rule") not in ("Duplicate", "Unzipped", "Expired")
-                 and any(op.get("op") == "move" for op in a.get("ops", []))]
-        renamed = sum(1 for a in moves for op in a["ops"][:1]
-                      if op.get("op") == "move" and Path(op["dst"]).name != Path(op["src"]).name)
-        if not (moves or duplicates or unzipped or expired):
+        counts = count_actions(self.journal.actions(), last, now)
+        sorted_, renamed, unzipped = counts["sorted"], counts["renamed"], counts["unzipped"]
+        duplicates, expired, freed = counts["duplicates"], counts["expired"], counts["freed"]
+        if not (sorted_ or duplicates or unzipped or expired):
             return None  # a quiet week: no notification
         lines = []
-        if moves:
-            lines.append(f"Sorted {_count(len(moves), 'file')}" + (f", {renamed} renamed" if renamed else ""))
+        if sorted_:
+            lines.append(f"Sorted {_count(sorted_, 'file')}" + (f", {renamed} renamed" if renamed else ""))
         if unzipped:
             lines.append(f"Unzipped {_count(unzipped, 'archive')}")
         cleared = [part for part in (_count(duplicates, "duplicate") if duplicates else "",
                                      _count(expired, "old installer") if expired else "") if part]
         if cleared:
-            freed = sum(int(a.get("size") or 0) for a in week if a.get("rule") in ("Duplicate", "Expired"))
             lines.append(f"Moved {' and '.join(cleared)} to the {TRASH_NAME}"
                          + (f" ({_size_text(freed)})" if freed else ""))
         body = "\n".join(lines)

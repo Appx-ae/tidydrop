@@ -58,6 +58,35 @@ def rule_matches(rule: Rule, info: FileInfo) -> bool:
     return True
 
 
+
+def match_reasons(rule: Rule, info: FileInfo) -> list[str]:
+    """Plain words for why a matching rule matched, e.g. 'the text contains “invoice”'."""
+    when, out = rule.when, []
+    name, sources, text = info.name.lower(), " ".join(info.sources).lower(), info.text.lower()
+
+    def hit(words, *places):
+        return next((w for w in _lower_list(words) if any(w in p for p in places)), "")
+
+    if "extensions" in when:
+        out.append(f"the file type is {info.ext.lower() or 'none'}")
+    if "category" in when:
+        out.append(f"the category is {info.category}")
+    if "name_matches" in when:
+        out.append("the name matches the pattern")
+    if "name_contains_any" in when:
+        out.append(f"the name contains “{hit(when['name_contains_any'], name)}”")
+    if "source_contains" in when:
+        out.append(f"it came from “{hit(when['source_contains'], sources)}”")
+    if "text_contains_any" in when:
+        out.append(f"the text contains “{hit(when['text_contains_any'], text)}”")
+    if "any_contains" in when:
+        out.append(f"it mentions “{hit(when['any_contains'], name, sources, text)}”")
+    if "min_size_mb" in when:
+        out.append(f"it is at least {when['min_size_mb']} MB")
+    if "max_size_mb" in when:
+        out.append(f"it is at most {when['max_size_mb']} MB")
+    return out
+
 def render_folder(pattern: str, info: FileInfo) -> str:
     when = info.date
     values = _Blank(

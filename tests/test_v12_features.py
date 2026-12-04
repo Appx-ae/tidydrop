@@ -136,3 +136,35 @@ def test_weekly_summary_switch_off(env):
     org = env.organizer(weekly_summary=False)
     org.weekly_summary(now=time.time())
     assert org.state.get("last_summary") is None
+
+
+def test_overview_summary(env):
+    from tidydrop.settings_web import SettingsApi
+
+    org = env.organizer()
+    org.process(env.write("a.txt", "1"))
+    org.process(env.write("IMG_1.png", b"x"))
+    org.journal.add({"file": "big (1).zip", "rule": "Duplicate", "size": 2 * 1024 ** 3, "ops": []})
+    old = time.time() - 3 * 86400
+    org.journal.add({"file": "Setup.exe", "rule": "Expired", "size": 100 * 1024 ** 2, "ops": [], "ts": old})
+
+    summary = SettingsApi(env.config_dir).get_summary()
+    assert summary["today"]["sorted"] == 2 and summary["today"]["duplicates"] == 1
+    assert summary["today"]["expired"] == 0  # three days ago: this week, not today
+    assert summary["week"]["expired"] == 1 and summary["week"]["freed"] == 2 * 1024 ** 3 + 100 * 1024 ** 2
+    assert summary["undoable"] == 2  # the two moves; Trash entries have nothing to put back
+
+    org.undo()
+    after = SettingsApi(env.config_dir).get_summary()
+    assert after["today"]["sorted"] == 1 and after["undoable"] == 1
+
+
+def test_overview_knows_when_nothing_happened_yet(env):
+    from tidydrop.settings_web import SettingsApi
+
+    env.settings()
+    assert SettingsApi(env.config_dir).get_summary()["anything"] is False
+    env.organizer(dry_run=True).process(env.write("a.txt", "1"))  # a preview moves nothing
+    assert SettingsApi(env.config_dir).get_summary()["anything"] is False
+    env.organizer(dry_run=False).process(env.write("b.txt", "2"))
+    assert SettingsApi(env.config_dir).get_summary()["anything"] is True
