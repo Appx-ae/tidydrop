@@ -51,6 +51,20 @@ def send_to_trash(path: Path) -> None:
     send2trash(str(path))
 
 
+def count_actions(actions: list[dict], since: float, until: float) -> dict:
+    """What TidyDrop did between two times, from the activity log: the numbers in the weekly
+    summary and on the Settings Overview. Undone actions don't count."""
+    span = [a for a in actions if since <= float(a.get("ts") or 0) < until and not a.get("undone")]
+    rules = [a.get("rule") for a in span]
+    moves = [a for a in span if a.get("rule") not in ("Duplicate", "Unzipped", "Expired")
+             and any(op.get("op") == "move" for op in a.get("ops", []))]
+    renamed = sum(1 for a in moves for op in a["ops"][:1]
+                  if op.get("op") == "move" and Path(op["dst"]).name != Path(op["src"]).name)
+    return {"sorted": len(moves), "renamed": renamed, "unzipped": rules.count("Unzipped"),
+            "duplicates": rules.count("Duplicate"), "expired": rules.count("Expired"),
+            "freed": sum(int(a.get("size") or 0) for a in span if a.get("rule") in ("Duplicate", "Expired"))}
+
+
 class Organizer:
     def __init__(self, cfg: Config, journal: Journal, state: State, notifier: Notifier | None = None):
         self.cfg = cfg
@@ -471,24 +485,19 @@ class Organizer:
         if now - last < SUMMARY_EVERY:
             return None
         self.state.set("last_summary", now)
-        week = [a for a in self.journal.actions() if last <= float(a.get("ts") or 0) < now and not a.get("undone")]
-        rules = [a.get("rule") for a in week]
-        duplicates, unzipped, expired = rules.count("Duplicate"), rules.count("Unzipped"), rules.count("Expired")
-        moves = [a for a in week if a.get("rule") not in ("Duplicate", "Unzipped", "Expired")
-                 and any(op.get("op") == "move" for op in a.get("ops", []))]
-        renamed = sum(1 for a in moves for op in a["ops"][:1]
-                      if op.get("op") == "move" and Path(op["dst"]).name != Path(op["src"]).name)
-        if not (moves or duplicates or unzipped or expired):
+        counts = count_actions(self.journal.actions(), last, now)
+        sorted_, renamed, unzipped = counts["sorted"], counts["renamed"], counts["unzipped"]
+        duplicates, expired, freed = counts["duplicates"], counts["expired"], counts["freed"]
+        if not (sorted_ or duplicates or unzipped or expired):
             return None  # a quiet week: no notification
         lines = []
-        if moves:
-            lines.append(f"Sorted {_count(len(moves), 'file')}" + (f", {renamed} renamed" if renamed else ""))
+        if sorted_:
+            lines.append(f"Sorted {_count(sorted_, 'file')}" + (f", {renamed} renamed" if renamed else ""))
         if unzipped:
             lines.append(f"Unzipped {_count(unzipped, 'archive')}")
         cleared = [part for part in (_count(duplicates, "duplicate") if duplicates else "",
                                      _count(expired, "old installer") if expired else "") if part]
         if cleared:
-            freed = sum(int(a.get("size") or 0) for a in week if a.get("rule") in ("Duplicate", "Expired"))
             lines.append(f"Moved {' and '.join(cleared)} to the {TRASH_NAME}"
                          + (f" ({_size_text(freed)})" if freed else ""))
         body = "\n".join(lines)

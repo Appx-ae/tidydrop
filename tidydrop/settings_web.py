@@ -291,6 +291,18 @@ class SettingsApi:
         except ConfigError as exc:
             return {"ok": False, "message": f"Fix rules.yaml first: {exc}"}
 
+    def get_summary(self, now: float | None = None) -> dict:
+        """The Overview numbers: what TidyDrop did today and in the last 7 days, counted from the
+        activity log the same way as the weekly summary, plus how many actions can still be undone."""
+        from .organizer import count_actions
+
+        now = time.time() if now is None else now
+        midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        actions = self._journal.actions()
+        return {"today": count_actions(actions, midnight, now + 1),
+                "week": count_actions(actions, now - 7 * 86400, now + 1),
+                "undoable": sum(1 for a in actions if not a.get("undone") and a.get("ops"))}
+
     def last_cleanup(self) -> dict | None:
         """The most recent cleanup that can still be undone (for the Undo button)."""
         batches: dict[str, dict] = {}
@@ -907,6 +919,49 @@ select.input option{background:var(--solid);color:var(--text)}
 .legend{position:absolute;left:0;top:246px;width:262px;display:flex;justify-content:center;gap:14px;font-size:11px;line-height:14px;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:7px;border-radius:2px;margin-right:5px;background:var(--c)}
 
+/* ---------- Overview ---------- */
+.glass{position:relative;border-radius:var(--r-panel);background:var(--glass-1);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 18px 44px rgba(0,0,0,.26)}
+.label.amber{color:var(--amber-text)}
+.flow{position:relative;display:grid;grid-template-columns:minmax(170px,220px) 1fr minmax(190px,250px);align-items:center;min-height:250px;margin-bottom:16px}
+.flow > svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.flow > svg path{fill:none;stroke:rgba(255,255,255,.22);stroke-width:2;stroke-dasharray:4 8}
+.ov-card{display:flex;flex-direction:column;gap:5px;padding:16px;border-radius:22px;min-width:0}
+.ov-card b{font-size:15px}
+.ov-card .big{font-size:20px}
+.ov-card .small{font-size:12px;color:var(--muted)}
+.ov-card .mono.small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-status{font-size:12px;line-height:1.4;color:var(--teal)}
+.ov-status.amber{color:var(--amber-text)} .ov-status.rose{color:var(--rose-text)}
+.ov-to{display:flex;flex-direction:column;gap:26px}
+.node{position:relative;width:96px;height:96px;border-radius:28px;justify-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  font-size:11px;font-weight:700;background:var(--glass-3);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+/* The glow breathes on its own layer: only its opacity changes. */
+.node::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  box-shadow:0 0 50px rgba(46,211,183,.5),inset 0 1px 0 rgba(255,255,255,.4);opacity:0;will-change:opacity;animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{50%{opacity:1}}
+.flow.still .node::before{animation:none}
+.flow.preview .node::before{box-shadow:0 0 50px rgba(245,166,35,.45),inset 0 1px 0 rgba(255,255,255,.4)}
+/* Travelling dots: moved with transform keyframes from the script (Web Animations API). */
+.pk{position:absolute;left:0;top:0;width:12px;height:12px;border-radius:50%;background:var(--teal);box-shadow:0 0 16px var(--teal);
+  opacity:0;pointer-events:none;will-change:transform,opacity}
+.pk.cyan{background:var(--cyan);box-shadow:0 0 16px var(--cyan)} .pk.amber{background:var(--amber);box-shadow:0 0 16px var(--amber)}
+.gauges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.gauge{padding:16px;display:flex;flex-direction:column;gap:8px;border-radius:var(--r-card)}
+.gauge span{font-size:12px;color:var(--muted)}
+.gauge b{font:700 26px/30px var(--mono)}
+.gauge small{font-size:11.5px;line-height:15px;min-height:30px;color:var(--muted)}
+.why-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 4px;border-top:1px solid var(--line)}
+.why-row:first-child{border-top:0}
+.why-row .names{display:flex;align-items:center;gap:8px;min-width:0}
+.why-row .names span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.why-row .names .new{font-weight:700}
+.why-row .reason{font-size:12px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.why-row .reason .path{font-family:var(--mono);color:var(--cyan)}
+.why-row time{font-size:12px;color:var(--muted);white-space:nowrap}
+@container (max-width:600px){ .gauges{grid-template-columns:repeat(2,minmax(0,1fr))} }
+#p-overview{container-type:inline-size}
+
 /* ---------- toast (floats over the page, so it is solid) ---------- */
 .toast{position:fixed;right:20px;bottom:20px;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;
   font-size:13px;background:var(--solid);color:var(--teal-text);
@@ -925,7 +980,7 @@ select.input option{background:var(--solid);color:var(--text)}
 @media (prefers-reduced-motion:reduce){
   body::before,body::after,.app::before,.dot::after,.page.on,.bar-fill::after,.loading i{animation:none}
   .btn,.nav button,.sw::after,.toast,.bar-fill,.item,.cu-row,.chip,.slot,.check,.check i{transition:none}
-  .chip.new{animation:none}
+  .chip.new,.node::before{animation:none}
 }
 </style></head>
 <body>
@@ -934,6 +989,7 @@ select.input option{background:var(--solid);color:var(--text)}
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ed3b7"/><stop offset="1" stop-color="#72ceff"/></linearGradient>
   </defs>
   <symbol id="i-mark" viewBox="0 0 24 24"><path d="M3.5 8.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="url(#g)" stroke-width="1.75" stroke-linejoin="round"/><path d="M12 10.5v5m-2.3-2.2L12 15.6l2.3-2.3" fill="none" stroke="url(#g)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 17 4-5"/><circle cx="12" cy="17" r="1"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".9"/><circle cx="4" cy="12" r=".9"/><circle cx="4" cy="18" r=".9"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
   <symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/><path d="m10 14 1.2-4h1.6L14 14m-3.4-1.3h2.8"/></symbol>
@@ -958,7 +1014,8 @@ select.input option{background:var(--solid);color:var(--text)}
       <b>TidyDrop</b><span class="ver" id="ver">v1.0.0</span>
     </div>
     <nav class="nav">
-      <button data-tab="activity" class="on"><svg width="17" height="17"><use href="#i-list"/></svg>Activity log<span class="count" id="count">0</span></button>
+      <button data-tab="overview" class="on"><svg width="17" height="17"><use href="#i-gauge"/></svg>Overview</button>
+      <button data-tab="activity"><svg width="17" height="17"><use href="#i-list"/></svg>Activity log<span class="count" id="count">0</span></button>
       <button data-tab="cleanup"><svg width="17" height="17"><use href="#i-sparkle"/></svg>Clean up</button>
       <button data-tab="general"><svg width="17" height="17"><use href="#i-sliders"/></svg>General</button>
       <button data-tab="ai"><svg width="17" height="17"><use href="#i-chip"/></svg>AI renaming<span class="tag">LOCAL</span></button>
@@ -980,8 +1037,28 @@ select.input option{background:var(--solid);color:var(--text)}
     </div>
 
     <div class="content">
+      <!-- ================= Overview ================= -->
+      <section class="page on" id="p-overview">
+        <div class="head"><div><h1>Overview</h1>
+          <p class="sub">Where your downloads go, and what TidyDrop did with them.</p></div></div>
+        <div class="flow still" id="ovFlow">
+          <svg aria-hidden="true"></svg>
+          <span class="pk" data-to="0"></span><span class="pk cyan" data-to="0"></span><span class="pk amber" data-to="1"></span>
+          <div class="glass from ov-card"><span class="label">The inbox</span><b class="big" id="ovFolderName">Downloads</b>
+            <span class="mono small" id="ovFolder">~/Downloads</span><span class="ov-status" id="ovStatus" role="status"></span></div>
+          <div class="node"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#2ed3b7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10"/><path d="m8 9 4 4 4-4"/><path d="M4 15v4h16v-4"/></svg>TidyDrop</div>
+          <div class="ov-to">
+            <div class="glass to ov-card"><span class="label teal">Keepers</span><b>Clear names, clean folders</b><span class="small" id="ovKeep"></span></div>
+            <div class="glass to ov-card"><span class="label amber">Clutter</span><b id="ovClutterTitle">To the Trash, never deleted</b><span class="small" id="ovClutter"></span></div>
+          </div>
+        </div>
+        <div class="gauges" id="ovGauges"></div>
+        <div class="card"><h2>Why each file went where</h2><p class="hint">The newest files TidyDrop sorted, and the reason for each.</p>
+          <div id="ovWhy"></div></div>
+      </section>
+
       <!-- ================= Activity ================= -->
-      <section class="page on" id="p-activity">
+      <section class="page" id="p-activity">
         <div class="head">
           <div><h1>Activity log</h1><p class="sub">Every file TidyDrop sorted, renamed, unzipped or cleaned up. Undo puts it back.</p></div>
           <div class="grow"></div>
@@ -1167,6 +1244,8 @@ function show(tab){
   $$(".nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   $$(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + tab));
   try { localStorage.setItem("tab", tab); } catch(e) {}
+  if (tab === "overview" && S){ requestAnimationFrame(layoutFlow); loadSummary(); }
+  else if (typeof OV !== "undefined"){ OV.anims.forEach(a => a.cancel()); OV.anims = []; }
 }
 
 /* ---------- toast ---------- */
@@ -1225,6 +1304,7 @@ function status(){
   if (!S.running){ el.classList.add("rose"); txt.textContent = "NOT RUNNING"; el.title = "Open TidyDrop from the Start menu / Applications to start sorting"; }
   else if (swGet("dry_run")){ el.classList.add("amber"); txt.textContent = "PREVIEW MODE (DRY RUN)"; el.title = "Files are not moved, only logged"; }
   else { el.classList.add("teal"); txt.textContent = "WATCHING " + S.watchDisplay; el.title = ""; }
+  renderOverview();
 }
 
 /* ---------- live preview ---------- */
@@ -1245,6 +1325,7 @@ function ago(ts){
 const BADGE = {moved:["sorted",""], unzipped:["safe unzip","zip"], duplicate:["duplicate","dup"], expired:["expired","exp"]};
 function renderActivity(items){
   $("#count").textContent = items.filter(i => !i.undone).length;
+  ovActivity(items);
   const list = $("#list");
   if (!items.length){
     list.innerHTML = `<div class="card empty"><div class="ic"><svg width="26" height="26"><use href="#i-mark"/></svg></div>
@@ -1549,6 +1630,94 @@ async function cuUndo(batch, fromResult){
 function renderUndoBox(last){ CU.last = last; if (CU.step === 1 && !cuWorking()) cuRender(); }
 cuBuildPicture(); cuRender();
 
+/* ---------- overview ----------
+   The diagram follows the real state (running, preview mode), the numbers come from get_summary()
+   and the list from the activity log. Nothing here is sample data. */
+const OV = {mode: "", summary: "", why: "", keep: "", anims: []};
+const ovVisible = () => $("#p-overview").classList.contains("on");
+function ovMode(){ return !S || !S.running ? "stopped" : swGet("dry_run") ? "preview" : "watching"; }
+function renderOverview(){
+  if (!S) return;
+  const mode = ovMode(), set = S.settings || {}, tn = S.trashName;
+  $("#ovFolder").textContent = S.watchDisplay;
+  $("#ovFolderName").textContent = S.watchDisplay.split(/[\\/]/).filter(Boolean).pop() || S.watchDisplay;
+  const st = $("#ovStatus");
+  st.className = "ov-status" + (mode === "preview" ? " amber" : mode === "stopped" ? " rose" : "");
+  st.textContent = mode === "watching" ? `Watching. Waits ${set.settle_seconds ?? 5} s after each download.`
+    : mode === "preview" ? "Preview mode. Nothing moves." : "TidyDrop is not running. Files stay here.";
+  $("#ovClutterTitle").textContent = `To the ${tn}, never deleted`;
+  const days = +set.installer_expire_days || 0, clutter = [];
+  if (set.duplicates !== "keep") clutter.push("Duplicates");
+  if (set.auto_extract !== false && set.trash_archive_after_extract !== false) clutter.push("used zips");
+  if (days > 0) clutter.push(`installers after ${days} day${days === 1 ? "" : "s"}`);
+  $("#ovClutter").textContent = clutter.length ? clutter.join(" · ") : "Nothing: duplicates, zips and installers are kept";
+  const flow = $("#ovFlow");
+  flow.classList.toggle("still", mode !== "watching"); flow.classList.toggle("preview", mode === "preview");
+  if (mode !== OV.mode){ OV.mode = mode; layoutFlow(); }
+}
+async function loadSummary(){
+  const s = await api("get_summary"), key = JSON.stringify(s);
+  if (key === OV.summary) return;   // unchanged: don't redraw
+  OV.summary = key;
+  const t = s.today, w = s.week, tn = S ? S.trashName : "Trash";
+  const g = (label, value, note, color) => `<div class="glass gauge"><span>${esc(label)}</span><b${color ? ` style="color:${color}"` : ""}>${esc(value)}</b><small>${esc(note)}</small></div>`;
+  $("#ovGauges").innerHTML =
+    g("Sorted today", t.sorted, `${w.sorted} in the last 7 days`) +
+    g("Got clearer names", w.renamed, "in the last 7 days, from file details or local AI") +
+    g(`Cleared to the ${tn}`, w.freed ? fmtSize(w.freed) : "0 MB", `${plural(w.duplicates, "duplicate")} · ${plural(w.expired, "old installer")}, last 7 days`, "var(--amber-text)") +
+    g("Can be undone", s.undoable, "every move is in the journal", "var(--teal)");
+}
+function ovReason(i){
+  if (["Duplicate", "Unzipped", "Expired"].includes(i.rule)) return i.summary || i.rule;
+  if (i.rule.startsWith("Category: ")) return `No rule matched: ${i.rule.slice(10)} folder`;
+  return i.rule ? "Rule: " + i.rule : "";
+}
+function ovActivity(items){
+  const rows = items.filter(i => !i.undone).slice(0, 5), key = JSON.stringify(rows.map(i => [i.id, i.ts]));
+  const counts = {};
+  items.forEach(i => { if (!i.undone && (i.kind === "moved" || i.kind === "unzipped") && i.folder){ const k = i.folder.split("/")[0]; counts[k] = (counts[k] || 0) + 1; } });
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]).join(" · ");
+  $("#ovKeep").textContent = top || "Into folders made by your rules";
+  if (key === OV.why) return;
+  OV.why = key;
+  $("#ovWhy").innerHTML = rows.length ? rows.map(i => {
+    const [label, cls] = BADGE[i.kind] || [i.kind, ""], reason = ovReason(i);
+    return `<div class="why-row"><span class="badge ${cls}">${esc(label)}</span>
+      <div style="min-width:0"><div class="names"><span class="old" title="${esc(i.file)}">${esc(i.file)}</span>${ARROW}<span class="new" title="${esc(i.newName)}">${esc(i.newName)}</span></div>
+        <div class="reason">${i.folder ? `<span class="path">${esc(i.folder)}</span>${reason ? " · " : ""}` : ""}${esc(reason)}</div></div>
+      <time title="${esc(new Date(i.ts * 1000).toLocaleString())}">${ago(i.ts)}</time></div>`; }).join("")
+    : `<p class="hint" style="margin:0">Nothing sorted yet. Download any file and it shows up here with the reason.</p>`;
+}
+/* Draws the dashed lines and sends the dots along them. Each dot plays transform and opacity
+   keyframes sampled from its path (Web Animations), so it runs on the compositor at full refresh
+   rate. Runs again when the layout changes, so it fits any window size. */
+function layoutFlow(){
+  OV.anims.forEach(a => a.cancel()); OV.anims = [];
+  const flow = $("#ovFlow"), box = flow.getBoundingClientRect();
+  if (!box.width || !ovVisible()) return;
+  const edge = (el, right) => { const r = el.getBoundingClientRect(); return [(right ? r.right : r.left) - box.left, r.top + r.height / 2 - box.top]; };
+  const node = flow.querySelector(".node"), svg = flow.querySelector("svg");
+  const from = edge(flow.querySelector(".from"), true), inn = edge(node, false), out = edge(node, true);
+  const ends = [...flow.querySelectorAll(".to")].map(el => edge(el, false));
+  const tail = (p, q) => { const m = (p[0] + q[0]) / 2; return `C${m} ${p[1]} ${m} ${q[1]} ${q[0]} ${q[1]}`; };
+  const start = `M${from[0]} ${from[1]} ${tail(from, inn)}`;
+  svg.innerHTML = `<path d="${start}"/>` + ends.map(e => `<path d="M${out[0]} ${out[1]} ${tail(out, e)}"/>`).join("");
+  if (flow.classList.contains("still") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  flow.querySelectorAll(".pk").forEach((pk, k) => {
+    const probe = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    probe.setAttribute("d", `${start} L${out[0]} ${out[1]} ${tail(out, ends[+pk.dataset.to || 0])}`); probe.style.stroke = "none";
+    svg.appendChild(probe);
+    const len = probe.getTotalLength(), frames = [];
+    for (let n = 0; n <= 60; n++){
+      const t = n / 60, p = probe.getPointAtLength(len * t);
+      frames.push({offset: t, transform: `translate(${(p.x - 6).toFixed(1)}px,${(p.y - 6).toFixed(1)}px)`, opacity: Math.min(1, t / .1, (1 - t) / .1)});
+    }
+    probe.remove();
+    OV.anims.push(pk.animate(frames, {duration: 2800, iterations: Infinity, iterationStart: [0, .36, .68][k] || 0, easing: "cubic-bezier(.45,0,.55,1)"}));
+  });
+}
+if (window.ResizeObserver) new ResizeObserver(() => { if (ovVisible()) layoutFlow(); }).observe($(".content"));
+
 /* ---------- about ---------- */
 let ABOUT = null;
 async function loadAbout(){
@@ -1629,7 +1798,12 @@ $("#testAi").onclick = async () => {
   CU.folder = S.watchDisplay; $("#cuTrashLabel").textContent = "To the " + S.trashName; renderUndoBox(S.lastCleanup); loadAbout();
   if (S.initialTab) show(S.initialTab);
   if (S.settingsProblem) toast("settings.yaml has a mistake, showing defaults: " + S.settingsProblem, true);
-  setInterval(async () => { if (!document.hidden) renderActivity(await api("get_activity")); }, 8000);
+  renderOverview(); loadSummary(); if (ovVisible()) requestAnimationFrame(layoutFlow);
+  setInterval(async () => {
+    if (document.hidden) return;
+    renderActivity(await api("get_activity"));
+    if (ovVisible()) loadSummary();
+  }, 8000);
 })();
 </script>
 </body></html>
