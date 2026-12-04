@@ -2,7 +2,7 @@
 
 All notable changes to TidyDrop are documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-04
 
 ### Added
 - **New Settings window** in the glass design, with no standard title bar on macOS. The first click
