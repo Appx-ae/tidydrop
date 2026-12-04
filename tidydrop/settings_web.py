@@ -23,7 +23,8 @@ from pathlib import Path
 from . import (APP_NAME, COPYRIGHT, LICENSE_ID, LICENSE_NAME, LICENSE_URL, ORIGIN, PROJECT_URL, RELEASES_URL,
                __version__, autostart)
 from .ai import OllamaClient
-from .config import DEFAULT_SETTINGS, ConfigError, ensure_rules_file, load_config, load_settings, save_settings
+from .config import (DEFAULT_SETTINGS, ConfigError, clean_rule, ensure_rules_file, load_config, load_settings,
+                     parse_rules, replace_rules, rules_comment_lines, save_settings)
 from .journal import Journal
 from .metadata import FileInfo
 from .naming import build_filename, sanitize_filename
@@ -219,6 +220,126 @@ class SettingsApi:
         if not chosen:
             return ""
         return chosen[0] if isinstance(chosen, (list, tuple)) else str(chosen)
+
+    def browse_file(self) -> str:
+        """Pick one file to test against the rules (starts in the watched folder)."""
+        import webview
+
+        settings, _ = self._settings()
+        start = self._roots(settings)[0]
+        kind = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
+        chosen = self._window.create_file_dialog(kind, directory=str(start)) if self._window else None
+        if not chosen:
+            return ""
+        return chosen[0] if isinstance(chosen, (list, tuple)) else str(chosen)
+
+    # ------------------------------------------------------------ rules
+    def _rules_text(self) -> str:
+        return ensure_rules_file(self._folder).read_text(encoding="utf-8")
+
+    @staticmethod
+    def _version(text: str) -> str:
+        import hashlib
+        return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+    def get_rules(self) -> dict:
+        """The rules exactly as written, the category names and any problem with the file."""
+        import yaml
+
+        text = self._rules_text()
+        out = {"ok": True, "rules": [], "categories": [], "fallback": "Other", "error": "",
+               "version": self._version(text), "commentLines": rules_comment_lines(text)}
+        try:
+            data = yaml.safe_load(text)
+            ext_map, fallback, _keep, _rules = parse_rules(data)
+        except yaml.YAMLError as exc:
+            out.update(ok=False, error=f"rules.yaml: {exc}")
+            return out
+        except ConfigError as exc:
+            out["error"] = str(exc)
+            try:  # a broken rule should not hide the category names
+                ext_map, fallback, _keep, _rules = parse_rules({**data, "rules": []})
+            except (ConfigError, TypeError):
+                data, ext_map, fallback = {}, {}, "Other"
+        raw = data.get("rules") if isinstance(data, dict) else None
+        # dates and other YAML types become text so the page can show them
+        out["rules"] = json.loads(json.dumps(raw if isinstance(raw, list) else [], default=str))
+        out["categories"] = sorted(set(ext_map.values()) | {fallback}, key=str.lower)
+        out["fallback"] = fallback
+        if out["error"] and not isinstance(raw, list):
+            out["ok"] = False
+        return out
+
+    def save_rules(self, rules: list, version: str = "") -> dict:
+        """Replace only the rules list in rules.yaml, after checking it the same way TidyDrop will."""
+        import yaml
+
+        text = self._rules_text()
+        if version and version != self._version(text):
+            return {"ok": False, "error": "rules.yaml was changed outside this window. "
+                                          "Reload the rules to see those changes first."}
+        try:
+            cleaned = [clean_rule(r) for r in rules if isinstance(r, dict)]
+            new_text = replace_rules(text, cleaned)
+            parse_rules(yaml.safe_load(new_text))
+        except yaml.YAMLError as exc:
+            return {"ok": False, "error": f"rules.yaml: {exc}"}
+        except ConfigError as exc:
+            return {"ok": False, "error": str(exc)}
+        path = ensure_rules_file(self._folder)
+        path.with_name(path.name + ".bak").write_text(text, encoding="utf-8")
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(new_text, encoding="utf-8")
+        os.replace(tmp, path)
+        self._scanned = None  # a clean-up preview made with the old rules is out of date
+        return {"ok": True, "version": self._version(new_text), "rules": cleaned,
+                "commentLines": rules_comment_lines(new_text)}
+
+    def rule_yaml(self, rule: dict) -> str:
+        """One rule exactly as save_rules writes it (for the YAML view)."""
+        from .config import render_rules
+        return render_rules([clean_rule(rule if isinstance(rule, dict) else {})]).split("\n", 1)[1]
+
+    def test_rules(self, path: str, rules: list | None = None) -> dict:
+        """Which rule a real file meets, and where it would go, using the rules on screen."""
+        import yaml
+
+        from .classify import decide, match_reasons, rule_matches
+        from .metadata import gather
+
+        file = Path(path or "").expanduser()
+        if not file.is_file():
+            return {"ok": False, "error": "That file no longer exists."}
+        try:
+            cfg = load_config(self._folder)
+            if rules is not None:
+                cleaned = [clean_rule(r) for r in rules if isinstance(r, dict)]
+                cfg.rules = parse_rules(yaml.safe_load(replace_rules(self._rules_text(), cleaned)))[3]
+        except (ConfigError, yaml.YAMLError) as exc:
+            return {"ok": False, "error": str(exc)}
+        try:
+            info = gather(file, cfg)
+        except OSError as exc:
+            return {"ok": False, "error": f"TidyDrop can't read that file: {exc}"}
+        matches = [rule_matches(rule, info) for rule in cfg.rules]
+        winner = matches.index(True) if True in matches else None
+        decision = decide(info, cfg)
+        settings = cfg.settings
+        if decision.rename:
+            new_name = build_filename(info, decision.template, settings.get("date_format") or "%Y-%m-%d", None)
+        else:
+            new_name = sanitize_filename(file.name)
+        dest = cfg.organize_root / decision.dest
+        text = " ".join(info.text.split())
+        return {
+            "ok": True, "file": file.name, "size": info.size, "type": info.ext.lower(), "category": info.category,
+            "source": info.source_domain, "title": info.doc_title, "textChars": len(info.text),
+            "textSample": text[:140], "matches": matches, "winner": winner,
+            "reasons": match_reasons(cfg.rules[winner], info) if winner is not None else [],
+            "folder": _home_short(dest), "newName": new_name, "renamed": decision.rename,
+            "expireDays": decision.expire_days,
+            "aiMayRename": bool((settings.get("ai") or {}).get("enabled")) and decision.rename,
+        }
 
     # ------------------------------------------------------------ AI
     def list_models(self, url: str) -> dict:
@@ -590,7 +711,7 @@ def run_web_settings(folder: Path, tab: str | None = None) -> bool:
     if sys.platform == "darwin":
         _mac_patch_web_view()
     api = SettingsApi(folder)
-    api._initial_tab = tab if tab in ("activity", "cleanup", "general", "ai", "about") else None
+    api._initial_tab = tab if tab in ("overview", "live", "activity", "cleanup", "rules", "general", "ai", "about") else None
     try:
         window = webview.create_window(
             f"{APP_NAME} Settings", html=PAGE.replace('<html lang="en">', '<html lang="en" class="mac">', 1)
@@ -1073,9 +1194,78 @@ select.input option{background:var(--solid);color:var(--text)}
 .toast.err{box-shadow:inset 0 0 0 1px rgba(255,94,126,.55),0 16px 40px rgba(0,0,0,.5);color:#ffd3dc}
 .toast svg{color:var(--teal)} .toast.err svg{color:var(--rose)}
 
+/* ---------- rules ---------- */
+#p-rules{container-type:inline-size}
+.rb{display:grid;grid-template-columns:288px minmax(0,1fr);gap:14px;align-items:start}
+@container (max-width:839px){.rb{grid-template-columns:minmax(0,1fr)}}
+.rb .card{margin-bottom:0}
+.rb-side{padding:14px 12px;display:flex;flex-direction:column;gap:6px}
+.rb-side .hint{padding:0 6px;margin:0 0 4px}
+.rb-rule{display:flex;align-items:center;gap:3px;min-height:52px;padding-right:6px;border-radius:var(--r-row);
+  box-shadow:inset 0 0 0 1px transparent;transition:box-shadow .25s,background .25s}
+.rb-rule:hover{background:var(--glass-2)}
+.rb-rule.sel{background:var(--glass-2);box-shadow:inset 0 0 0 1px rgba(46,211,183,.7)}
+.rb-pick{all:unset;cursor:pointer;flex:1;min-width:0;display:flex;align-items:center;gap:9px;min-height:50px;padding:6px 4px 6px 10px;border-radius:13px}
+.rb-n{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:800 11px var(--ui);background:var(--glass-3);color:var(--text)}
+.rb-n.win{background:var(--teal);color:var(--on-accent)}
+.rb-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.rb-t b,.rb-t small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rb-t b{font-size:13px;font-weight:600;line-height:17px}
+.rb-t small{font-size:11.5px;line-height:15px;color:var(--muted)}
+.rb-t small.win{color:var(--teal);font-weight:700} .rb-t small.also{color:var(--amber-text);font-weight:600}
+.rb-mv,.rb-x{all:unset;cursor:pointer;flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;
+  background:var(--glass-3);transition:transform .45s var(--spring),background .2s}
+.rb-mv:hover,.rb-x:hover{background:var(--glass-4)} .rb-mv:active,.rb-x:active{transform:scale(.92)}
+.rb-mv[aria-disabled="true"]{opacity:.35;pointer-events:none}
+.rb-x{background:transparent;width:24px;height:24px;color:var(--muted)}
+.rb-rule.else{min-height:48px;gap:9px;padding:6px 10px;border:1px dashed rgba(255,255,255,.22);box-shadow:none}
+.rb-side .acts{display:flex;gap:8px;padding-top:8px;margin-top:4px;border-top:1px solid var(--line)}
+.rb-side .acts .btn{flex:1;justify-content:center}
+.rb-note{font-size:11.5px;color:var(--muted);padding:4px 6px 0;line-height:1.45}
+.rb-main{min-width:0;display:flex;flex-direction:column;gap:12px}
+.rb-headline{display:flex;align-items:center;gap:10px;min-height:34px}
+.rb-headline h2{margin:0;min-width:0;font-size:19px;font-weight:800;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rb-headline .pos{flex:none;font-size:12px;color:var(--muted)}
+.rb-headline .seg{margin-left:auto;flex:none;width:160px}
+.rb-anim{animation:rise .35s var(--ease-out)}
+.rb-line{display:flex;align-items:center;gap:8px;min-height:30px;padding:5px 0}
+.rb-line + .rb-line,.rb-cond + .rb-cond{border-top:1px solid var(--line)}
+.rb-line > span:first-child,.rb-cond > span:first-child{flex:none;width:124px;font-size:12.5px;font-weight:600}
+.rb-cond{display:flex;align-items:flex-start;gap:8px;padding:6px 0}
+.rb-cond > span:first-child{padding-top:4px}
+.rb-vals{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.val{display:inline-flex;align-items:center;gap:3px;max-width:100%;height:24px;padding:0 3px 0 9px;border-radius:8px;
+  background:rgba(255,255,255,.11);font:11.5px var(--mono)}
+.val > span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.val button{all:unset;cursor:pointer;flex:none;width:18px;height:18px;border-radius:5px;display:grid;place-items:center;transition:background .2s}
+.val button:hover{background:rgba(255,255,255,.2)}
+.rb-in{all:unset;box-sizing:border-box;flex:1;min-width:110px;height:26px;padding:0 9px;border-radius:8px;font:11.5px var(--mono);color:var(--text);
+  background:var(--well);box-shadow:inset 0 0 0 1px var(--line2);user-select:text;transition:box-shadow .2s}
+.rb-in:focus{box-shadow:inset 0 0 0 1px rgba(46,211,183,.75),0 0 0 3px rgba(46,211,183,.18)}
+.rb-in::placeholder{color:var(--dim)}
+.rb-in.num{flex:none;width:86px;min-width:0;text-align:center}
+select.rb-in{flex:none;cursor:pointer;padding-right:26px;appearance:none;-webkit-appearance:none;
+  background:var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a9b3cc' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center}
+select.rb-in option{background:var(--solid);color:var(--text)}
+.rb-unit{font-size:12px;color:var(--muted)}
+.rb-line .seg{flex:none;width:240px}
+.rb-fields{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 4px 132px}
+.rb-fields button{all:unset;cursor:pointer;font:11px var(--mono);color:var(--teal);padding:2px 7px;border-radius:6px;background:var(--teal-d)}
+.rb-fields button:hover{background:var(--teal-tint)}
+.rb-yaml{margin:0;padding:12px 14px;border-radius:12px;background:var(--well);font:12px/20px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.rb-yaml .k{color:var(--teal)}
+.rb-test{margin-top:14px}
+.rb-test .head2{display:flex;align-items:center;gap:10px}
+.rb-test .head2 > div{flex:1;min-width:0}
+.rb-file{display:flex;flex-direction:column;gap:2px;margin-top:12px;min-width:0}
+.rb-file b{font:600 12.5px var(--mono);overflow-wrap:anywhere}
+.rb-file small{font-size:12px;color:var(--muted)}
+.rb-why{margin:10px 0 0;font-size:12.5px;line-height:1.55;color:var(--soft)}
+.rb-why b{color:var(--text)}
+
 /* ---------- keyboard focus (the page had none, because all:unset removes it) ---------- */
 .nav button:focus-visible,.btn:focus-visible,.sw:focus-visible,.cu-row input:focus-visible,
-.seg button:focus-visible,.val button:focus-visible,.tick:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.seg button:focus-visible,.val button:focus-visible,.tick:focus-visible,.rb-pick:focus-visible,.rb-mv:focus-visible,.rb-x:focus-visible,.rb-fields button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 
 /* ---------- less motion ---------- */
 @media (prefers-reduced-motion:reduce){
@@ -1083,6 +1273,7 @@ select.input option{background:var(--solid);color:var(--text)}
   .btn,.nav button,.sw::after,.toast,.bar-fill,.item,.cu-row,.chip,.slot,.check,.check i{transition:none}
   .chip.new,.node::before,.tbar.run b::after,.pop{animation:none}
   .tbar b,.job,.seg::before{transition:none}
+  .rb-rule,.rb-mv,.rb-x,.rb-anim{transition:none;animation:none}
 }
 </style></head>
 <body>
@@ -1096,6 +1287,7 @@ select.input option{background:var(--solid);color:var(--text)}
   <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".9"/><circle cx="4" cy="12" r=".9"/><circle cx="4" cy="18" r=".9"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
   <symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/><path d="m10 14 1.2-4h1.6L14 14m-3.4-1.3h2.8"/></symbol>
+  <symbol id="i-funnel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M4 5h16l-6.2 7.6V19l-3.6-1.8v-4.6z"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4" stroke-linecap="round"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></symbol>
@@ -1122,8 +1314,9 @@ select.input option{background:var(--solid);color:var(--text)}
       <div class="nav-sub" id="liveSub" hidden></div>
       <button data-tab="activity"><svg width="17" height="17"><use href="#i-list"/></svg>Activity log<span class="count" id="count">0</span></button>
       <button data-tab="cleanup"><svg width="17" height="17"><use href="#i-sparkle"/></svg>Clean up</button>
-      <button data-tab="general"><svg width="17" height="17"><use href="#i-sliders"/></svg>General</button>
+      <button data-tab="rules"><svg width="17" height="17"><use href="#i-funnel"/></svg>Rules</button>
       <button data-tab="ai"><svg width="17" height="17"><use href="#i-chip"/></svg>AI renaming<span class="tag">LOCAL</span></button>
+      <button data-tab="general"><svg width="17" height="17"><use href="#i-sliders"/></svg>General</button>
       <button data-tab="about"><svg width="17" height="17"><use href="#i-info"/></svg>About</button>
     </nav>
     <div class="mode"><span class="label">Mode</span>
@@ -1221,6 +1414,68 @@ select.input option{background:var(--solid);color:var(--text)}
       </section>
 
       <!-- ================= General ================= -->
+      <!-- ================= Rules ================= -->
+      <section class="page" id="p-rules">
+        <div class="head"><div><h1>Rules</h1>
+          <p class="sub">Where each kind of file goes. Rules are checked top to bottom, and the first one whose conditions all match wins.</p></div>
+          <div class="grow"></div>
+          <button class="btn small" id="rbReload"><svg width="14" height="14"><use href="#i-refresh"/></svg>Reload</button></div>
+        <div class="callout err" id="rbErr" hidden style="margin:0 0 14px"><svg width="18" height="18"><use href="#i-alert"/></svg><div id="rbErrText"></div></div>
+        <div class="rb" id="rbBody">
+          <div class="card rb-side">
+            <p class="hint">Checked top to bottom. Select a rule to change it or move it.</p>
+            <div id="rbRows"></div>
+            <div class="rb-rule else"><span class="rb-n" id="rbElseN"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg></span>
+              <span class="rb-t"><b>Everything else</b><small id="rbElseSub">goes to its category folder</small></span></div>
+            <div class="acts"><button class="btn small" id="rbAdd"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New rule</button></div>
+            <div class="rb-note" id="rbComments" hidden></div>
+          </div>
+          <div class="rb-main">
+            <div class="card empty" id="rbNone" hidden><h3>No rules yet</h3><p>Every file goes to its category folder. Add a rule to send some files somewhere else.</p></div>
+            <div id="rbEdit">
+              <div class="rb-headline"><h2 id="rbTitle"></h2><span class="pos" id="rbPos"></span>
+                <div class="seg" id="rbView" style="--n:2;--i:0" role="group" aria-label="View">
+                  <button data-view="builder" aria-pressed="true">Builder</button><button data-view="yaml" aria-pressed="false">YAML</button></div></div>
+              <div id="rbBuilder" style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
+                <div class="card">
+                  <div class="rb-line"><span>Name</span><input class="rb-in" id="rbName" spellcheck="false" aria-label="Rule name" placeholder="Invoices and receipts">
+                    <button class="btn small" id="rbDel"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5"/></svg>Delete rule</button></div>
+                </div>
+                <div class="card">
+                  <span class="label teal">When all of these are true</span>
+                  <div id="rbConds" style="margin-top:6px"></div>
+                  <div class="rb-line"><span></span><select class="rb-in" id="rbAddCond" aria-label="Add a condition"></select></div>
+                  <div class="callout warn" id="rbAll" hidden><svg width="18" height="18"><use href="#i-alert"/></svg><div>With no conditions this rule matches every file, so no rule below it is ever reached.</div></div>
+                </div>
+                <div class="card">
+                  <span class="label teal">Then</span>
+                  <div class="rb-line" style="margin-top:6px"><span>Move to</span><input class="rb-in" id="rbMove" spellcheck="false" aria-label="Move to folder" placeholder="{category}"><span class="rb-unit" id="rbInside">inside Downloads</span></div>
+                  <div class="rb-fields" aria-label="Insert a field"><button data-field="{category}">{category}</button><button data-field="{year}">{year}</button><button data-field="{month}">{month}</button><button data-field="{source}">{source}</button></div>
+                  <div class="rb-line"><span>Name</span>
+                    <div class="seg" id="rbRename" style="--n:3;--i:0" role="group" aria-label="Name">
+                      <button data-rn="clean" aria-pressed="true">Clean</button><button data-rn="orig" aria-pressed="false">Original</button><button data-rn="custom" aria-pressed="false">Custom</button></div>
+                    <span class="rb-unit" id="rbRenameNote"></span></div>
+                  <div class="rb-line" id="rbTplLine" hidden><span></span><input class="rb-in" id="rbTpl" spellcheck="false" aria-label="Name template" placeholder="{date} {source} {title}"></div>
+                  <div class="rb-line"><span>Trash after</span>
+                    <div class="seg" id="rbExpire" style="--n:2;--i:0;width:160px" role="group" aria-label="Trash after">
+                      <button data-ex="never" aria-pressed="true">Never</button><button data-ex="days" aria-pressed="false">Days</button></div>
+                    <input class="rb-in num" id="rbDays" type="number" min="1" step="1" aria-label="Days before the Trash" hidden><span class="rb-unit" id="rbDaysUnit" hidden>days</span></div>
+                </div>
+              </div>
+              <div id="rbYamlBox" class="card" hidden style="margin-top:12px">
+                <pre class="rb-yaml" id="rbYaml"></pre>
+                <p class="hint" style="margin:10px 0 0">This is what the builder writes to rules.yaml. TidyDrop reads the file again a couple of seconds after it is saved, with no restart.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card rb-test" id="rbTest">
+          <div class="head2"><div><h2>Test a file</h2><p class="hint" style="margin:0">Choose any file to see which rule it meets and where it would go. Nothing is moved. Unsaved changes are included.</p></div>
+            <button class="btn small" id="rbPick"><svg width="14" height="14"><use href="#i-file"/></svg>Choose a file</button></div>
+          <div id="rbResult"></div>
+        </div>
+      </section>
+
       <section class="page" id="p-general">
         <div class="head"><div><h1>General</h1><p class="sub">Where TidyDrop looks, how it names files and what it cleans up.</p></div></div>
 
@@ -1368,6 +1623,7 @@ function show(tab){
   $$(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + tab));
   try { localStorage.setItem("tab", tab); } catch(e) {}
   if (tab === "overview" && S){ requestAnimationFrame(layoutFlow); loadSummary(); }
+  if (tab === "rules" && S && (!RB.loaded || !rbDirty())) rbLoad(RB.loaded);
   if (tab === "live" && S){ renderLive(); pollLive(); }
   else if (typeof OV !== "undefined"){ OV.anims.forEach(a => a.cancel()); OV.anims = []; }
 }
@@ -1414,7 +1670,7 @@ function collect(){
 }
 const snapshot = () => JSON.stringify(collect());
 function changed(){
-  $("#saveBtn").classList.toggle("idle", snapshot() === saved);
+  $("#saveBtn").classList.toggle("idle", snapshot() === saved && !rbDirty());
   status(); schedulePreview();
 }
 $$(".input").forEach(el => el.addEventListener("input", changed));
@@ -1497,9 +1753,21 @@ $$("[data-browse]").forEach(b => b.onclick = async () => {
 async function save(){
   if (busy) return; busy = true;
   try {
-    const r = await api("save_settings", collect());
-    if (r.ok){ saved = snapshot(); changed(); toast(r.warning || "Saved. TidyDrop uses the new settings within a few seconds.", !!r.warning); }
-    else toast(r.error, true);
+    const rules = rbDirty(), settings = snapshot() !== saved || !rules;
+    let warning = "";
+    if (settings){
+      const r = await api("save_settings", collect());
+      if (!r.ok){ toast(r.error, true); return; }
+      saved = snapshot(); warning = r.warning || "";
+    }
+    if (rules){
+      const r = await rbSave();
+      if (!r.ok){ changed(); toast(r.error, true); return; }
+    }
+    changed();
+    toast(warning || (rules && !settings ? "Rules saved. TidyDrop reads them again within a couple of seconds."
+      : rules ? "Settings and rules saved. TidyDrop uses them within a few seconds."
+      : "Saved. TidyDrop uses the new settings within a few seconds."), !!warning);
   } finally { busy = false; }
 }
 $("#saveBtn").onclick = save;
@@ -2081,6 +2349,318 @@ $("#testAi").onclick = async () => {
   } finally { $("#testAi").removeAttribute("disabled"); $("#aiBusy").style.display = "none"; }
 };
 
+/* ---------- rules ----------
+   The rules come from get_rules and are written back by save_rules, which replaces only the rules
+   list in rules.yaml. Tests run test_rules on a real file with the rules as they are on screen. */
+const COND = {
+  extensions: ["File type is", "list", "pdf"], category: ["Category is", "cat", ""],
+  name_matches: ["Name matches", "text", "(?i)^screenshot"], name_contains_any: ["Name contains any of", "list", "invoice"],
+  source_contains: ["Came from any of", "list", "wetransfer.com"], text_contains_any: ["Text contains any of", "list", "amount due"],
+  any_contains: ["Anything contains", "list", "acme"], min_size_mb: ["Size is at least", "num", ""], max_size_mb: ["Size is at most", "num", ""]};
+const COND_KEYS = Object.keys(COND);
+const RB = {loaded: false, rules: [], keys: [], uid: 0, saved: "[]", version: "", cats: [], error: "", broken: false,
+            sel: 0, view: "builder", path: "", test: null, testTimer: null, yamlTimer: null, comments: 0, reloadArmed: 0};
+const asList = v => v == null || v === "" ? [] : (Array.isArray(v) ? v : [v]).map(String);
+const TICK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>`;
+const XS = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>`;
+const CHEV = d => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+
+/* What gets saved: known keys only, empty values dropped. Also used to tell if anything changed. */
+function norm(rules){
+  return rules.map(r => {
+    const out = {name: String(r.name ?? "").trim()}, when = {}, w = r.when || {};
+    for (const k of COND_KEYS){
+      if (!(k in w)) continue;
+      const type = COND[k][1], v = w[k];
+      if (type === "list" || type === "cat"){ const l = asList(v).map(s => s.trim()).filter(Boolean); if (l.length) when[k] = l; }
+      else if (type === "num"){ if (String(v ?? "").trim() !== "") when[k] = isNaN(+v) ? String(v) : +v; }
+      else if (String(v ?? "").trim()) when[k] = String(v).trim();
+    }
+    out.when = when;
+    if (String(r.move_to ?? "").trim()) out.move_to = String(r.move_to).trim();
+    if (r.rename === false) out.rename = false;
+    else if (typeof r.rename === "string" && r.rename.trim()) out.rename = r.rename.trim();
+    const d = parseInt(r.expire_days, 10); if (d > 0) out.expire_days = d;
+    return out;
+  });
+}
+const rbDirty = () => RB.loaded && !RB.broken && JSON.stringify(norm(RB.rules)) !== RB.saved;
+const rbRule = () => RB.rules[RB.sel];
+const ruleName = r => String(r.name ?? "").trim() || "Untitled rule";
+const andJoin = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+
+async function rbLoad(quiet){
+  const r = await api("get_rules");
+  RB.loaded = true; RB.broken = !r.ok; RB.error = r.error || ""; RB.version = r.version; RB.cats = r.categories || [];
+  RB.comments = r.commentLines || 0;
+  RB.rules = (r.rules || []).map(x => x && typeof x === "object" && !Array.isArray(x)
+    ? {...x, when: x.when && typeof x.when === "object" && !Array.isArray(x.when) ? {...x.when} : {}} : {name: String(x ?? ""), when: {}});
+  RB.keys = RB.rules.map(() => ++RB.uid);
+  RB.saved = JSON.stringify(norm(RB.rules));
+  RB.sel = Math.min(RB.sel, Math.max(0, RB.rules.length - 1));
+  renderRules(!quiet); changed(); rbTest();
+}
+async function rbSave(){
+  const r = await api("save_rules", norm(RB.rules), RB.version);
+  if (r.ok){ RB.version = r.version; RB.saved = JSON.stringify(norm(RB.rules)); RB.comments = r.commentLines; RB.error = ""; renderRules(); }
+  return r;
+}
+
+function rbSub(i){
+  const t = RB.test;
+  if (t && t.ok){
+    if (t.winner === i) return ["wins", "win"];
+    if (t.matches[i]) return ["also matches, comes later", "also"];
+    return [t.winner !== null && i > t.winner ? "not reached" : "no match", ""];
+  }
+  const to = String(RB.rules[i].move_to ?? "").trim();
+  return [to ? to : "its category folder", ""];
+}
+function renderRbList(){
+  $("#rbRows").innerHTML = RB.rules.map((r, i) => {
+    const sel = i === RB.sel, [sub, cls] = rbSub(i);
+    return `<div class="rb-rule ${sel ? "sel" : ""}" data-k="${RB.keys[i]}">
+      <button class="rb-pick" data-pick="${i}" aria-pressed="${sel}"><span class="rb-n ${cls === "win" ? "win" : ""}">${cls === "win" ? TICK : i + 1}</span>
+        <span class="rb-t"><b>${esc(ruleName(r))}</b><small class="${cls}">${esc(sub)}</small></span></button>
+      ${sel ? `<button class="rb-mv" data-mv="-1" aria-label="Move ${esc(ruleName(r))} up" aria-disabled="${i === 0}">${CHEV("m6 15 6-6 6 6")}</button>
+        <button class="rb-mv" data-mv="1" aria-label="Move ${esc(ruleName(r))} down" aria-disabled="${i === RB.rules.length - 1}">${CHEV("m6 9 6 6 6-6")}</button>` : ""}
+    </div>`;
+  }).join("");
+  const t = RB.test, wins = t && t.ok && t.winner === null;
+  $("#rbElseN").classList.toggle("win", !!wins);
+  $("#rbElseN").innerHTML = wins ? TICK : `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>`;
+  $("#rbElseSub").textContent = t && t.ok ? (wins ? "wins" : "not reached") : "goes to its category folder";
+  $("#rbElseSub").className = wins ? "win" : "";
+}
+
+function condRow(k){
+  const [label, type, ph] = COND[k], v = rbRule().when[k];
+  let vals;
+  if (type === "list" || type === "cat"){
+    const items = asList(v);
+    vals = items.map((x, j) => `<span class="val"><span title="${esc(x)}">${esc(x)}</span><button data-drop="${k}" data-j="${j}" aria-label="Remove ${esc(x)}">${XS}</button></span>`).join("");
+    if (type === "cat"){
+      const left = RB.cats.filter(c => !items.includes(c));
+      vals += left.length ? `<select class="rb-in" data-addcat="${k}" aria-label="Add a category"><option value="">Add a category</option>${left.map(c => `<option>${esc(c)}</option>`).join("")}</select>` : "";
+    } else vals += `<input class="rb-in" data-addval="${k}" spellcheck="false" placeholder="${items.length ? "add another, then Enter" : esc(ph) + ", then Enter"}" aria-label="Add to ${label}">`;
+  } else if (type === "num"){
+    vals = `<input class="rb-in num" type="number" min="0" step="any" data-set="${k}" value="${esc(v ?? "")}" aria-label="${label}, in MB"><span class="rb-unit">MB</span>`;
+  } else {
+    vals = `<input class="rb-in" data-set="${k}" value="${esc(v ?? "")}" spellcheck="false" placeholder="${esc(ph)}" aria-label="${label}, a regular expression">`;
+  }
+  return `<div class="rb-cond"><span>${label}</span><div class="rb-vals">${vals}</div>
+    <button class="rb-x" data-rmcond="${k}" aria-label="Remove the condition ${label}">${XS}</button></div>`;
+}
+function renderRbConds(){
+  const r = rbRule(), present = COND_KEYS.filter(k => k in r.when);
+  $("#rbConds").innerHTML = present.map(condRow).join("") || `<p class="hint" style="margin:6px 0">No conditions yet. Add one below.</p>`;
+  const left = COND_KEYS.filter(k => !present.includes(k));
+  $("#rbAddCond").innerHTML = `<option value="">Add a condition</option>` + left.map(k => `<option value="${k}">${COND[k][0]}</option>`).join("");
+  $("#rbAddCond").hidden = !left.length;
+  $("#rbAll").hidden = Object.keys(norm([r])[0].when).length > 0;
+}
+function setSeg(seg, i, attr, val){
+  seg.style.setProperty("--i", i);
+  seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.getAttribute(attr) === val ? "true" : "false"));
+}
+function renderRbThen(){
+  const r = rbRule();
+  if (document.activeElement !== $("#rbMove")) $("#rbMove").value = r.move_to ?? "";
+  const into = $("#organize_into").value.trim() || $("#watch_folder").value.trim();
+  $("#rbInside").textContent = "inside " + (into ? into.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : "Downloads");
+  const rn = r.rename === false ? "orig" : typeof r.rename === "string" ? "custom" : "clean";
+  setSeg($("#rbRename"), ["clean", "orig", "custom"].indexOf(rn), "data-rn", rn);
+  $("#rbTplLine").hidden = rn !== "custom";
+  if (rn === "custom" && document.activeElement !== $("#rbTpl")) $("#rbTpl").value = r.rename;
+  $("#rbTpl").placeholder = $("#name_template").value || "{date} {title} {extra}";
+  const renameOn = swGet("rename");
+  $("#rbRenameNote").textContent = rn === "orig" ? "Keeps the name it arrived with" : !renameOn ? "Renaming is off in General" : rn === "clean" ? "Uses the name template from General" : "";
+  const days = parseInt(r.expire_days, 10) > 0 || r.expire_days === "";
+  setSeg($("#rbExpire"), days ? 1 : 0, "data-ex", days ? "days" : "never");
+  $("#rbDays").hidden = $("#rbDaysUnit").hidden = !days;
+  if (days && document.activeElement !== $("#rbDays")) $("#rbDays").value = r.expire_days ?? "";
+}
+function renderRbEditor(anim){
+  const r = rbRule();
+  $("#rbNone").hidden = !!r; $("#rbEdit").hidden = !r;
+  if (!r) return;
+  $("#rbTitle").textContent = ruleName(r);
+  $("#rbPos").textContent = `Rule ${RB.sel + 1} of ${RB.rules.length}`;
+  setSeg($("#rbView"), RB.view === "yaml" ? 1 : 0, "data-view", RB.view);
+  $("#rbBuilder").hidden = RB.view !== "builder"; $("#rbYamlBox").hidden = RB.view !== "yaml";
+  if (document.activeElement !== $("#rbName")) $("#rbName").value = r.name ?? "";
+  renderRbConds(); renderRbThen();
+  if (RB.view === "yaml") rbYaml();
+  if (anim && !matchMedia("(prefers-reduced-motion: reduce)").matches){
+    const box = RB.view === "yaml" ? $("#rbYamlBox") : $("#rbBuilder");
+    box.classList.remove("rb-anim"); void box.offsetWidth; box.classList.add("rb-anim");
+  }
+}
+function renderRules(anim){
+  $("#rbErr").hidden = !RB.error;
+  $("#rbErrText").innerHTML = RB.broken
+    ? `${esc(RB.error)}<br>Fix it in rules.yaml (<b>Open rules.yaml</b> at the top), then choose <b>Reload</b>. TidyDrop uses its built-in rules until then.`
+    : RB.error ? `${esc(RB.error)}<br>TidyDrop uses its built-in rules until this is fixed. Fix the rule here and save, or fix it in rules.yaml.` : "";
+  $("#rbBody").hidden = $("#rbTest").hidden = RB.broken;
+  if (RB.broken) return;
+  $("#rbComments").hidden = !RB.comments;
+  $("#rbComments").textContent = RB.comments ? `Saving from here keeps everything above the rules list, but removes the ${plural(RB.comments, "comment line")} inside it.` : "";
+  renderRbList(); renderRbEditor(anim); renderRbTest();
+}
+
+/* yaml view: exactly what save_rules would write for this rule */
+function rbYaml(){
+  clearTimeout(RB.yamlTimer);
+  RB.yamlTimer = setTimeout(async () => {
+    const r = rbRule(); if (!r || RB.view !== "yaml") return;
+    const text = await api("rule_yaml", norm([r])[0]);
+    $("#rbYaml").innerHTML = esc(text).replace(/^(\s*-?\s*)([a-z_]+):/gm, '$1<span class="k">$2</span>:');
+  }, 60);
+}
+
+/* test bench */
+function rbTest(){
+  clearTimeout(RB.testTimer);
+  if (!RB.path) return;
+  RB.testTimer = setTimeout(async () => {
+    RB.test = await api("test_rules", RB.path, norm(RB.rules));
+    renderRbList(); renderRbTest();
+  }, 250);
+}
+function renderRbTest(){
+  const box = $("#rbResult"), t = RB.test;
+  if (!RB.path || !t){ box.innerHTML = ""; return; }
+  if (!t.ok){ box.innerHTML = `<div class="callout err"><svg width="18" height="18"><use href="#i-alert"/></svg><div>${esc(t.error)}</div></div>`; return; }
+  const seen = [t.type ? t.type + " file" : "no file type", t.category, fmtSize(t.size), t.source ? "from " + t.source : "",
+                t.textChars ? t.textChars.toLocaleString() + " characters of text" : ""].filter(Boolean).join(" · ");
+  const names = RB.rules.map(ruleName);
+  let why;
+  if (t.winner === null) why = "No rule matches, so it goes to its category folder.";
+  else {
+    const reasons = t.reasons.length ? andJoin(t.reasons) : "the rule has no conditions, so it matches every file";
+    why = `<b>Rule ${t.winner + 1} wins</b> (${esc(names[t.winner])}): ${esc(reasons)}.`;
+    const later = t.matches.map((m, i) => m && i > t.winner ? names[i] : null).filter(Boolean);
+    if (later.length) why += ` ${esc(andJoin(later))} also match${later.length === 1 ? "es" : ""}, but come${later.length === 1 ? "s" : ""} later.`;
+  }
+  const notes = [];
+  if (t.expireDays) notes.push(`It goes to the ${trashName()} after ${plural(t.expireDays, "day")}.`);
+  if (t.aiMayRename) notes.push("AI renaming is on, so the real name may come out better than this.");
+  box.innerHTML = `<div class="rb-file"><b>${esc(t.file)}</b><small>${esc(seen)}</small></div>
+    <div class="banner"><span class="k">GOES TO</span><span class="to" title="${esc(t.folder + "/" + t.newName)}">${esc(t.folder)}/${esc(t.newName)}</span></div>
+    <p class="rb-why">${why}${notes.length ? " " + esc(notes.join(" ")) : ""}</p>`;
+}
+
+/* editing */
+function rbEdited(opts = {}){
+  if (opts.list !== false) renderRbList();
+  $("#rbTitle").textContent = rbRule() ? ruleName(rbRule()) : "";
+  if (rbRule()) $("#rbAll").hidden = Object.keys(norm([rbRule()])[0].when).length > 0;
+  if (RB.view === "yaml") rbYaml();
+  changed(); rbTest();
+}
+function rbSelect(i, anim = true){ RB.sel = i; renderRbList(); renderRbEditor(anim); }
+function rbMove(d){
+  const i = RB.sel, j = i + d;
+  if (j < 0 || j >= RB.rules.length) return;
+  const before = new Map($$("#rbRows .rb-rule").map(el => [el.dataset.k, el.getBoundingClientRect().top]));
+  [RB.rules[i], RB.rules[j]] = [RB.rules[j], RB.rules[i]]; [RB.keys[i], RB.keys[j]] = [RB.keys[j], RB.keys[i]];
+  RB.sel = j; rbEdited(); $("#rbPos").textContent = `Rule ${j + 1} of ${RB.rules.length}`;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+    $$("#rbRows .rb-rule").forEach(el => {
+      const top = before.get(el.dataset.k), dy = top == null ? 0 : top - el.getBoundingClientRect().top;
+      if (dy) el.animate([{transform: `translateY(${dy}px)`}, {transform: "none"}], {duration: 420, easing: "cubic-bezier(.34,1.4,.64,1)"});
+    });
+  const again = $(`#rbRows [data-mv="${d}"]`);
+  (again && again.getAttribute("aria-disabled") !== "true" ? again : $(`#rbRows [data-mv="${-d}"]`))?.focus();
+}
+function rbAddValue(input, refocus = true){
+  const k = input.dataset.addval, parts = input.value.split(",").map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return false;
+  const w = rbRule().when, list = asList(w[k]);
+  for (const p of parts) if (!list.includes(p)) list.push(p);
+  w[k] = list; input.value = "";
+  renderRbConds(); if (refocus) $(`[data-addval="${k}"]`)?.focus(); rbEdited();
+  return true;
+}
+
+const rbPage = $("#p-rules");
+rbPage.addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const r = rbRule();
+  if (b.dataset.pick != null) rbSelect(+b.dataset.pick);
+  else if (b.dataset.mv) rbMove(+b.dataset.mv);
+  else if (b.dataset.drop){ const w = r.when, l = asList(w[b.dataset.drop]); l.splice(+b.dataset.j, 1); w[b.dataset.drop] = l; renderRbConds(); rbEdited(); }
+  else if (b.dataset.rmcond){ delete r.when[b.dataset.rmcond]; renderRbConds(); rbEdited(); $("#rbAddCond").focus(); }
+  else if (b.dataset.view){ RB.view = b.dataset.view; renderRbEditor(true); }
+  else if (b.dataset.rn){
+    if (b.dataset.rn === "clean") delete r.rename;
+    else if (b.dataset.rn === "orig") r.rename = false;
+    else if (typeof r.rename !== "string") r.rename = "";
+    renderRbThen(); rbEdited();
+    if (b.dataset.rn === "custom") $("#rbTpl").focus();
+  }
+  else if (b.dataset.ex){
+    if (b.dataset.ex === "never") delete r.expire_days; else if (!(parseInt(r.expire_days, 10) > 0)) r.expire_days = 30;
+    renderRbThen(); rbEdited();
+    if (b.dataset.ex === "days") $("#rbDays").focus();
+  }
+  else if (b.dataset.field){
+    const el = $("#rbMove"), s = el.selectionStart ?? el.value.length, en = el.selectionEnd ?? s;
+    el.value = el.value.slice(0, s) + b.dataset.field + el.value.slice(en);
+    r.move_to = el.value; el.focus(); el.setSelectionRange(s + b.dataset.field.length, s + b.dataset.field.length); rbEdited();
+  }
+  else if (b.id === "rbAdd"){
+    RB.rules.push({name: "", when: {}, move_to: ""}); RB.keys.push(++RB.uid);
+    RB.view = "builder"; rbSelect(RB.rules.length - 1); rbEdited(); $("#rbName").focus();
+    $("#rbRows .rb-rule.sel")?.scrollIntoView({block: "nearest", behavior: "smooth"});
+  }
+  else if (b.id === "rbDel"){
+    const name = ruleName(r);
+    RB.rules.splice(RB.sel, 1); RB.keys.splice(RB.sel, 1);
+    RB.sel = Math.max(0, Math.min(RB.sel, RB.rules.length - 1));
+    renderRbEditor(true); rbEdited();
+    toast(`Removed "${name}". Save to keep the change, or Reload to bring it back.`);
+  }
+  else if (b.id === "rbReload"){
+    if (rbDirty() && Date.now() - RB.reloadArmed > 5000){ RB.reloadArmed = Date.now(); toast("You have unsaved rule changes. Choose Reload again to drop them."); return; }
+    RB.reloadArmed = 0; await rbLoad(); toast("Rules reloaded from rules.yaml.");
+  }
+  else if (b.id === "rbPick"){
+    const path = await api("browse_file");
+    if (path){ RB.path = path; RB.test = null; rbTest(); }
+  }
+});
+rbPage.addEventListener("input", e => {
+  const el = e.target, r = rbRule(); if (!r) return;
+  if (el.id === "rbName"){ r.name = el.value; rbEdited(); }
+  else if (el.id === "rbMove"){ r.move_to = el.value; rbEdited(); }
+  else if (el.id === "rbTpl"){ r.rename = el.value; rbEdited(); }
+  else if (el.id === "rbDays"){ r.expire_days = el.value; rbEdited(); }
+  else if (el.dataset.set){ r.when[el.dataset.set] = el.value; rbEdited(); }
+});
+rbPage.addEventListener("change", e => {
+  const el = e.target, r = rbRule(); if (!r) return;
+  if (el.id === "rbAddCond" && el.value){
+    const k = el.value; r.when[k] = ["list", "cat"].includes(COND[k][1]) ? [] : "";
+    renderRbConds(); rbEdited(); $(`#rbConds [data-addval="${k}"], #rbConds [data-addcat="${k}"], #rbConds [data-set="${k}"]`)?.focus();
+  } else if (el.dataset.addcat && el.value){
+    const k = el.dataset.addcat; r.when[k] = [...asList(r.when[k]), el.value];
+    renderRbConds(); rbEdited(); $(`[data-addcat="${k}"]`)?.focus();
+  }
+});
+rbPage.addEventListener("keydown", e => {
+  const el = e.target;
+  if (el.dataset && el.dataset.addval){
+    if (e.key === "Enter" || e.key === ","){ if (el.value.trim()){ e.preventDefault(); rbAddValue(el); } else if (e.key === ",") e.preventDefault(); }
+    else if (e.key === "Backspace" && !el.value){
+      const w = rbRule().when, l = asList(w[el.dataset.addval]);
+      if (l.length){ l.pop(); w[el.dataset.addval] = l; const k = el.dataset.addval; renderRbConds(); $(`[data-addval="${k}"]`)?.focus(); rbEdited(); }
+    }
+  }
+});
+rbPage.addEventListener("focusout", e => { if (e.target.dataset && e.target.dataset.addval && e.target.value.trim()) rbAddValue(e.target, false); });
+window.addEventListener("focus", () => { if (rbPage.classList.contains("on") && RB.loaded && !rbDirty()) rbLoad(true); });
+
 /* ---------- start ---------- */
 (async function init(){
   try { const t = localStorage.getItem("tab"); if (t) show(t); } catch(e) {}
@@ -2093,6 +2673,7 @@ $("#testAi").onclick = async () => {
   LV.data = {running: S.running, paused: S.paused, pending: [], current: null};
   renderOverview(); loadSummary(); if (ovVisible()) requestAnimationFrame(layoutFlow);
   renderMode(); renderLive(); pollLive();
+  if ($("#p-rules").classList.contains("on")) rbLoad();
   setInterval(async () => {
     if (document.hidden) return;
     renderActivity(await api("get_activity"));

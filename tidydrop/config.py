@@ -333,3 +333,114 @@ def default_config(folder: Path | None = None) -> Config:
         settings = copy.deepcopy(DEFAULT_SETTINGS)
     ext_map, fallback, keep, rules = parse_rules(yaml.safe_load(DEFAULT_RULES_YAML))
     return Config(settings, ext_map, fallback, keep, rules, folder)
+
+
+# ---------------------------------------------------------------- writing the rules list
+# rules.yaml is written by hand and full of comments, which PyYAML drops. The Rule builder
+# therefore replaces only the "rules:" list and keeps every other line exactly as it is.
+_TOP_KEY = re.compile(r"^[^\s#\-][^:]*:")
+_RULE_ORDER = ("name", "when", "move_to", "rename", "expire_days")
+
+
+def _rules_span(text: str) -> tuple[int, int] | None:
+    """Line numbers [start, end) of the top-level "rules:" section, or None."""
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if re.match(r"^rules\s*:", line)), None)
+    if start is None:
+        return None
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        if _TOP_KEY.match(lines[i]):
+            end = i
+            # comment lines right above the next key belong to it, not to the rules list
+            while end - 1 > start and lines[end - 1].lstrip().startswith("#") and not lines[end - 1].startswith(" "):
+                end -= 1
+            break
+    return start, end
+
+
+def rules_comment_lines(text: str) -> int:
+    """How many comment lines sit inside the rules list (they are lost when the builder saves)."""
+    span = _rules_span(text)
+    if span is None:
+        return 0
+    lines = text.splitlines()[span[0] + 1:span[1]]
+    return sum(1 for line in lines if line.strip().startswith("#"))
+
+
+def _flow(value) -> str:
+    """One YAML value on one line: plain words stay plain, anything odd is quoted."""
+    if isinstance(value, (list, tuple)):
+        return yaml.safe_dump(list(value), default_flow_style=True, width=10**9, allow_unicode=True).strip()
+    return yaml.safe_dump([value], default_flow_style=True, width=10**9, allow_unicode=True).strip()[1:-1]
+
+
+def clean_rule(raw: dict) -> dict:
+    """Keep the known keys in the usual order and drop empty values."""
+    out: dict = {}
+    for key in _RULE_ORDER:
+        value = raw.get(key)
+        if key == "when":
+            when = {}
+            for cond in CONDITION_KEYS & set(value or {}):
+                v = value[cond]
+                if isinstance(v, (list, tuple)):
+                    v = [str(x).strip() for x in v if str(x).strip()]
+                    if len(v) == 1 and cond in ("category", "source_contains"):
+                        v = v[0]
+                elif isinstance(v, str):
+                    v = v.strip()
+                if v in ("", [], None):
+                    continue
+                when[cond] = v
+            ordered = {k: when[k] for k in sorted(when, key=CONDITION_KEYS_ORDER.index)}
+            out["when"] = ordered
+        elif value is None or value == "":
+            continue
+        elif key == "expire_days":
+            try:
+                days = int(value)
+            except (TypeError, ValueError):
+                out[key] = value  # parse_rules explains the mistake
+                continue
+            if days > 0:
+                out[key] = days
+        elif key == "rename":
+            if value is True:
+                continue  # the default
+            out[key] = value
+        else:
+            out[key] = str(value).strip() if isinstance(value, str) else value
+    return out
+
+
+CONDITION_KEYS_ORDER = ("extensions", "category", "name_matches", "name_contains_any", "source_contains",
+                        "text_contains_any", "any_contains", "min_size_mb", "max_size_mb")
+
+
+def render_rules(rules: list[dict]) -> str:
+    """The "rules:" section in the same style as the default file."""
+    if not rules:
+        return "rules: []\n"
+    blocks = []
+    for rule in rules:
+        lines = [f"  - name: {_flow(rule.get('name', ''))}"]
+        when = rule.get("when") or {}
+        lines.append("    when:" if when else "    when: {}")
+        lines += [f"      {k}: {_flow(v)}" for k, v in when.items()]
+        lines += [f"    {k}: {_flow(rule[k])}" for k in ("move_to", "rename", "expire_days") if k in rule]
+        blocks.append("\n".join(lines) + "\n")
+    return "rules:\n" + "\n".join(blocks)
+
+
+def replace_rules(text: str, rules: list[dict]) -> str:
+    """rules.yaml with only its rules list replaced."""
+    section = render_rules(rules)
+    span = _rules_span(text)
+    lines = text.splitlines(keepends=True)
+    if span is None:
+        head = text if not text or text.endswith("\n") else text + "\n"
+        return head + ("\n" if head.strip() else "") + section
+    start, end = span
+    tail = lines[end:]
+    return "".join(lines[:start]) + section + ("\n" if tail else "") + "".join(tail)
