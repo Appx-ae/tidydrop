@@ -109,3 +109,21 @@ def test_window_sets_preview_mode_and_reads_live(env, monkeypatch):
     assert api.set_paused(True)["ok"]
     live = api.get_live()
     assert live["running"] and live["paused"] and live["pending"][0]["name"] == "a.pdf"
+
+
+def test_preview_reports_a_file_once_then_sorts_it_when_turned_off(env, monkeypatch):
+    from tidydrop import watcher as watcher_mod
+
+    monkeypatch.setattr(watcher_mod, "RESCAN_EVERY", 1)
+    org = env.organizer(dry_run=True)
+    watcher = Watcher(org, env.config_dir)
+    watcher.start()
+    try:
+        env.write("order.txt", "Acme order")
+        assert wait_for(lambda: len(org.journal.actions()) == 1)
+        time.sleep(4)  # several rescans
+        assert len(org.journal.actions()) == 1 and env.files() == ["order.txt"]
+        org.cfg.settings["dry_run"] = False  # as the tray's Preview switch does
+        assert wait_for(lambda: env.files() == [f"Acme/{TODAY} order.txt"]), env.files()
+    finally:
+        watcher.stop()

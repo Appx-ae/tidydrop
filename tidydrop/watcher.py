@@ -52,6 +52,8 @@ class Watcher:
         self.processed = 0                    # files handled since start (lets the window spot news)
         self._pending: dict[str, list] = {}   # key -> [path, last_size, last_change, first_seen, locked]
         self._gave_up: dict[str, float] = {}  # key -> mtime we gave up on
+        self._previewed: dict[str, float] = {}  # key -> mtime, files preview mode already reported
+        self._was_dry = False
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._observer = None
@@ -161,7 +163,7 @@ class Watcher:
                 continue
             if newer_than is not None and mtime <= newer_than:
                 continue
-            if self._gave_up.get(self._key(path)) == mtime:
+            if self._gave_up.get(self._key(path)) == mtime or self._previewed.get(self._key(path)) == mtime:
                 continue
             if self._key(path) not in self._pending:
                 self.notice(path)
@@ -180,6 +182,10 @@ class Watcher:
                     last_save = now
                     self.org.state.set_last_run(time.time())
                 self._sync_pause()
+                dry = bool(self.org.cfg.settings.get("dry_run"))
+                if self._was_dry and not dry:
+                    self._previewed.clear()  # preview mode is off: what it only reported gets sorted at the next rescan
+                self._was_dry = dry
                 if self.paused:
                     continue
                 if now - last_scan >= RESCAN_EVERY:
@@ -224,6 +230,12 @@ class Watcher:
             try:
                 self.org.process(path)
                 self.processed += 1
+                if self.org.cfg.settings.get("dry_run") and path.exists():
+                    # preview mode left it in place: don't report it again at the next rescan
+                    try:
+                        self._previewed[key] = path.stat().st_mtime
+                    except OSError:
+                        pass
                 self._drop(key)
             except PermissionError:
                 entry[4] = True

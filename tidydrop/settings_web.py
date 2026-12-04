@@ -135,6 +135,11 @@ class SettingsApi:
                     target = str(dst)
                     break
             kind = {"Duplicate": "duplicate", "Unzipped": "unzipped", "Expired": "expired"}.get(rule, "moved")
+            would = action.get("would") if action.get("preview") else None
+            if isinstance(would, dict) and would.get("dst"):
+                dst = Path(would["dst"])
+                new_name = dst.name + ("/" if would.get("kind") == "unzip" else "")
+                folder = rel(dst.parent) or root.name
             if not new_name:
                 new_name = f"Moved to the {TRASH_NAME}"
             out.append({
@@ -147,6 +152,7 @@ class SettingsApi:
                 "kind": kind,
                 "summary": action.get("summary", ""),
                 "undone": bool(action.get("undone")),
+                "preview": bool(action.get("preview")),
                 "canUndo": bool(action.get("ops")) and not action.get("undone"),
                 "canReveal": bool(target) and Path(target).exists(),
             })
@@ -472,7 +478,7 @@ class SettingsApi:
         batches: dict[str, dict] = {}
         for action in self._journal.actions():
             batch = action.get("batch")
-            if batch and not action.get("undone"):
+            if batch and not action.get("undone") and action.get("ops"):
                 info = batches.setdefault(batch, {"batch": batch, "count": 0, "ts": action.get("ts", 0)})
                 info["count"] += 1
                 info["ts"] = max(info["ts"], action.get("ts", 0))
@@ -966,6 +972,9 @@ select.input option{background:var(--solid);color:var(--text)}
 .badge.dup{color:var(--amber-text);background:var(--amber-tint)}
 .badge.exp{color:var(--rose-text);background:var(--rose-tint)}
 .item.undone{opacity:.55}
+.item.preview{box-shadow:inset 3px 0 0 rgba(245,166,35,.7),inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.07)}
+.item.preview .new{color:var(--amber-text)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .item .acts{display:flex;gap:6px}
 .empty{text-align:center;padding:46px 20px}
 .empty .ic{width:54px;height:54px;margin:0 auto 14px;border-radius:16px;display:grid;place-items:center;
@@ -1309,7 +1318,7 @@ select.rb-in option{background:var(--solid);color:var(--text)}
       <b>TidyDrop</b><span class="ver" id="ver">v1.0.0</span>
     </div>
     <nav class="nav">
-      <button data-tab="overview" class="on"><svg width="17" height="17"><use href="#i-gauge"/></svg>Overview</button>
+      <button data-tab="overview" class="on" aria-current="page"><svg width="17" height="17"><use href="#i-gauge"/></svg>Overview</button>
       <button data-tab="live"><svg width="17" height="17"><use href="#i-pulse"/></svg>Live</button>
       <div class="nav-sub" id="liveSub" hidden></div>
       <button data-tab="activity"><svg width="17" height="17"><use href="#i-list"/></svg>Activity log<span class="count" id="count">0</span></button>
@@ -1370,7 +1379,7 @@ select.rb-in option{background:var(--solid);color:var(--text)}
           <div class="lane"><header>Sorted today<span id="lvDoneN">0</span></header><div id="lvDone" class="feed-cards"></div>
             <footer>Undo puts a file back exactly where it was.</footer></div>
         </div>
-        <div class="card"><h2>Just happened</h2><p class="hint">Since this window opened, plus the latest from the activity log.</p><div class="feed" id="lvFeed"></div></div>
+        <div class="card"><h2>Just happened</h2><p class="hint">Since this window opened, plus the latest from the activity log.</p><div class="feed" id="lvFeed"></div><div class="sr" id="lvSay" role="status" aria-live="polite"></div></div>
       </section>
 
       <!-- ================= Activity ================= -->
@@ -1619,7 +1628,8 @@ async function api(name, ...args){ await ready(); return window.pywebview.api[na
 /* ---------- tabs ---------- */
 $$(".nav button").forEach(b => b.onclick = () => show(b.dataset.tab));
 function show(tab){
-  $$(".nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  $$(".nav button").forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   $$(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + tab));
   try { localStorage.setItem("tab", tab); } catch(e) {}
   if (tab === "overview" && S){ requestAnimationFrame(layoutFlow); loadSummary(); }
@@ -1627,6 +1637,15 @@ function show(tab){
   if (tab === "live" && S){ renderLive(); pollLive(); }
   else if (typeof OV !== "undefined"){ OV.anims.forEach(a => a.cancel()); OV.anims = []; }
 }
+
+/* segmented controls: arrow keys move the choice, as in a native control */
+document.addEventListener("keydown", e => {
+  if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const b = e.target.closest && e.target.closest(".seg button"); if (!b) return;
+  const all = [...b.parentElement.querySelectorAll("button")].filter(x => x.getAttribute("aria-disabled") !== "true" && !x.hidden);
+  const next = all[(all.indexOf(b) + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+  if (next && next !== b){ e.preventDefault(); next.click(); next.focus(); }
+});
 
 /* ---------- toast ---------- */
 let toastTimer;
@@ -1706,7 +1725,7 @@ function ago(ts){
 }
 const BADGE = {moved:["sorted",""], unzipped:["safe unzip","zip"], duplicate:["duplicate","dup"], expired:["expired","exp"]};
 function renderActivity(items){
-  $("#count").textContent = items.filter(i => !i.undone).length;
+  $("#count").textContent = items.filter(i => !i.undone && !i.preview).length;
   ovActivity(items); lvActivity(items);
   const list = $("#list");
   if (!items.length){
@@ -1715,8 +1734,8 @@ function renderActivity(items){
     return;
   }
   list.innerHTML = items.map(i => {
-    const [label, cls] = BADGE[i.kind] || [i.kind, ""];
-    return `<div class="item ${i.undone ? "undone" : ""}" data-id="${esc(i.id)}">
+    const [label, cls] = i.preview ? ["preview", "dup"] : BADGE[i.kind] || [i.kind, ""];
+    return `<div class="item ${i.undone ? "undone" : ""}${i.preview ? " preview" : ""}" data-id="${esc(i.id)}"${i.preview ? ` title="Preview mode: nothing was moved. This is where it would have gone."` : ""}>
       <div class="body">
         <div class="names"><span class="old" title="${esc(i.file)}">${esc(i.file)}</span>
           <svg class="arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
@@ -1724,6 +1743,7 @@ function renderActivity(items){
         <div class="meta">${i.folder ? `<span class="path">${esc(i.folder)}</span>` : ""}
           <span class="badge ${cls}">${esc(label)}</span>
           ${i.rule && !["Duplicate","Unzipped","Expired"].includes(i.rule) ? `<span>${esc(i.rule.replace("Category: ", ""))}</span>` : ""}
+          ${i.preview ? `<span style="color:var(--amber-text)">Nothing moved</span>` : ""}
           <span title="${esc(new Date(i.ts*1000).toLocaleString())}">${ago(i.ts)}</span>
           ${i.undone ? `<span style="color:var(--amber)">UNDONE</span>` : ""}</div>
       </div>
@@ -2069,9 +2089,9 @@ function ovReason(i){
   return i.rule ? "Rule: " + i.rule : "";
 }
 function ovActivity(items){
-  const rows = items.filter(i => !i.undone).slice(0, 5), key = JSON.stringify(rows.map(i => [i.id, i.ts]));
+  const rows = items.filter(i => !i.undone && !i.preview).slice(0, 5), key = JSON.stringify(rows.map(i => [i.id, i.ts]));
   const counts = {};
-  items.forEach(i => { if (!i.undone && (i.kind === "moved" || i.kind === "unzipped") && i.folder){ const k = i.folder.split("/")[0]; counts[k] = (counts[k] || 0) + 1; } });
+  items.forEach(i => { if (!i.undone && !i.preview && (i.kind === "moved" || i.kind === "unzipped") && i.folder){ const k = i.folder.split("/")[0]; counts[k] = (counts[k] || 0) + 1; } });
   const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]).join(" · ");
   $("#ovKeep").textContent = top || "Into folders made by your rules";
   if (key === OV.why) return;
@@ -2160,7 +2180,10 @@ function lvActivity(items){
   const ids = new Map(items.map(i => [i.id, i.undone]));
   if (LV.seenAct){
     for (const i of items){
-      if (!LV.seenAct.has(i.id) && !i.undone) LV.events.unshift({ts: i.ts, name: i.newName || i.file, ...lvSentence(i)});
+      if (!LV.seenAct.has(i.id) && !i.undone){
+        const e = {ts: i.ts, name: i.newName || i.file, ...lvSentence(i)};
+        LV.events.unshift(e); $("#lvSay").textContent = `${e.name} ${e.text}`;  // read out by screen readers
+      }
       else if (i.undone && LV.seenAct.get(i.id) === false) LV.events.unshift({ts: Date.now() / 1000, name: i.file, text: "was put back", c: "var(--grey)"});
     }
     LV.events = LV.events.slice(0, 12);
@@ -2170,8 +2193,10 @@ function lvActivity(items){
   if (key !== LV.actKey){ LV.actKey = key; renderDone(); }
   renderFeed(); renderLiveCounts();
 }
+const lvSortedToday = () => LV.today.filter(i => !i.preview).length;  // previews moved nothing
 function lvSentence(i){
   const tn = S ? S.trashName : "Trash";
+  if (i.preview) return {text: i.kind === "duplicate" ? `is a copy, would go to the ${tn} (preview)` : `would go to ${i.folder} (preview)`, c: "var(--amber)"};
   if (i.kind === "duplicate") return {text: `was an exact copy, moved to the ${tn}`, c: "var(--amber)"};
   if (i.kind === "unzipped") return {text: `unzipped into ${i.folder}`, c: "var(--cyan)"};
   if (i.kind === "expired") return {text: `was an old installer, moved to the ${tn}`, c: "var(--amber)"};
@@ -2226,9 +2251,9 @@ function renderLive(){
 }
 function renderDone(){
   const tn = S ? S.trashName : "Trash", rows = LV.today.slice(0, 6);
-  $("#lvDoneN").textContent = LV.today.length;
+  $("#lvDoneN").textContent = lvSortedToday();
   $("#lvDone").innerHTML = rows.length ? rows.map(i => `<div class="job"><header><span class="name" title="${esc(i.newName)}">${esc(i.newName)}</span><span style="font-weight:500;color:var(--muted)">${ago(i.ts)}</span></header>
-      <div class="row2"><span class="to${i.kind === "duplicate" || i.kind === "expired" ? " amber" : ""}">${i.kind === "duplicate" || i.kind === "expired" ? `Moved to the ${esc(tn)}` : esc(i.folder)}</span>
+      <div class="row2"><span class="to${i.preview || i.kind === "duplicate" || i.kind === "expired" ? " amber" : ""}">${i.preview ? `Preview only: ${i.kind === "duplicate" ? "to the " + esc(tn) : esc(i.folder)}` : i.kind === "duplicate" || i.kind === "expired" ? `Moved to the ${esc(tn)}` : esc(i.folder)}</span>
         ${i.canUndo ? `<button class="btn small" data-lvundo="${esc(i.id)}">Undo</button>` : ""}</div></div>`).join("")
     + (LV.today.length > rows.length ? `<div class="none" style="padding:4px">and ${LV.today.length - rows.length} more in the Activity log</div>` : "")
     : `<div class="none">Nothing sorted yet today</div>`;
@@ -2237,7 +2262,7 @@ function renderDone(){
 function renderLiveCounts(){
   const d = LV.data, sub = $("#liveSub");
   if (!d || !d.running){ sub.hidden = true; $("#lvSub").textContent = "What is arriving, being sorted, and done."; return; }
-  const n = (d.pending || []).length, s = d.current ? 1 : 0, t = LV.today.length;
+  const n = (d.pending || []).length, s = d.current ? 1 : 0, t = lvSortedToday();
   sub.hidden = false;
   sub.innerHTML = `<div>Settling<b>${n}</b></div><div>Sorting<b>${s}</b></div><div>Sorted today<b>${t}</b></div>`;
   $("#lvSub").textContent = `${n} settling · ${s} sorting · ${t} sorted today`;
@@ -2251,7 +2276,7 @@ function renderMode(){
   $$("#modeSeg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode ? "true" : "false"));
   $('#modeSeg [data-mode="pause"]').setAttribute("aria-disabled", running ? "false" : "true");
   $("#modeNote").textContent = !running ? "TidyDrop is not running." : mode === "pause" ? "Paused. New downloads wait."
-    : mode === "preview" ? "Preview: nothing moves, it is only logged." : "Sorting new downloads.";
+    : mode === "preview" ? "Preview: nothing moves. The Activity log shows where files would go." : "Sorting new downloads.";
 }
 $$("#modeSeg button").forEach(b => b.onclick = async () => {
   const want = b.dataset.mode, running = !!(LV.data && LV.data.running);

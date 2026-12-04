@@ -171,3 +171,15 @@ def test_ai_unreachable_falls_back(env):
     org = env.organizer(ai={"enabled": True, "url": "http://127.0.0.1:9", "model": "x", "timeout_seconds": 2})
     org.process(env.write("scan0001.txt", "some text"))
     assert env.files() == [f"Documents/{TODAY} scan0001.txt"]
+
+
+def test_preview_is_logged_but_not_counted_or_undone(env):
+    from tidydrop.settings_web import SettingsApi
+
+    org = env.organizer(dry_run=True)
+    org.process(env.write("notes.txt", "hello acme"))
+    api = SettingsApi(env.config_dir)
+    [row] = api.get_activity()
+    assert row["preview"] and not row["canUndo"] and row["folder"] == "Acme" and row["newName"].endswith("notes.txt")
+    assert api.get_summary()["today"]["sorted"] == 0 and api.get_summary()["undoable"] == 0
+    assert org.undo() == "Nothing to undo." and env.files() == ["notes.txt"]

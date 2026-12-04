@@ -66,7 +66,7 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
         settings["dry_run"] = not settings.get("dry_run")
         save_settings(settings, config_folder)
         org.cfg.settings["dry_run"] = settings["dry_run"]
-        notify(APP_NAME, "Preview mode on - files will NOT be moved. See Settings > Activity log."
+        notify(APP_NAME, "Preview mode on - files will NOT be moved. See where they would go in Settings > Activity log."
                if settings["dry_run"] else "Preview mode off - files are organized again.")
 
     def open_cleanup(_icon=None, _item=None) -> None:

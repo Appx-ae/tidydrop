@@ -54,7 +54,8 @@ def send_to_trash(path: Path) -> None:
 def count_actions(actions: list[dict], since: float, until: float) -> dict:
     """What TidyDrop did between two times, from the activity log: the numbers in the weekly
     summary and on the Settings Overview. Undone actions don't count."""
-    span = [a for a in actions if since <= float(a.get("ts") or 0) < until and not a.get("undone")]
+    span = [a for a in actions if since <= float(a.get("ts") or 0) < until
+            and not a.get("undone") and not a.get("preview")]
     rules = [a.get("rule") for a in span]
     moves = [a for a in span if a.get("rule") not in ("Duplicate", "Unzipped", "Expired")
              and any(op.get("op") == "move" for op in a.get("ops", []))]
@@ -129,8 +130,12 @@ class Organizer:
         except Exception:
             log.debug("Notification failed", exc_info=True)
 
-    def _preview(self, message: str, quiet: bool = False, title: str | None = None, body: str | None = None) -> str:
+    def _preview(self, message: str, quiet: bool = False, title: str | None = None, body: str | None = None,
+                 record: dict | None = None) -> str:
         log.info("[preview] %s", message)
+        if record is not None:
+            # Shown in the activity log as a preview. Nothing moved, so there is nothing to undo.
+            self._record({**record, "preview": True, "ops": []})
         if not quiet:
             self.notify(title or "Preview mode", (body or message) + "\n(Preview mode: nothing was changed)")
         return message
@@ -213,7 +218,10 @@ class Organizer:
                     if dry:
                         return self._preview(f"Would remove '{path.name}' - it's a copy of {where}", quiet,
                                              f"Duplicate: {path.name}",
-                                             f"Same file already in {where}\nWould move it to the {TRASH_NAME}")
+                                             f"Same file already in {where}\nWould move it to the {TRASH_NAME}",
+                                             {"file": path.name, "rule": "Duplicate", "size": info.size,
+                                              "summary": f"Would go to the {TRASH_NAME}: a copy of {where}",
+                                              "would": {"kind": "duplicate", "dst": ""}})
                     send_to_trash(path)
                     self._record({
                         "file": path.name, "rule": "Duplicate", "size": info.size,
@@ -252,7 +260,10 @@ class Organizer:
             if dry:
                 return self._preview(f"Would move '{path.name}' -> {self._rel(target)}  [{reason}]", quiet,
                                      f"Preview: {path.name}", "Would be " + "\n".join(lines).replace(
-                                         "Renamed to:", "renamed to:", 1).replace("Moved to:", "moved to:", 1))
+                                         "Renamed to:", "renamed to:", 1).replace("Moved to:", "moved to:", 1),
+                                     {"file": path.name, "rule": decision.rule or f"Category: {info.category}",
+                                      "summary": f"Would go to {self._rel(target)}",
+                                      "would": {"kind": "move", "dst": str(target)}})
 
             self._step(path, "sort", dest_label)
             dest_dir.mkdir(parents=True, exist_ok=True)
@@ -276,7 +287,10 @@ class Organizer:
         if dry:
             return self._preview(f"Would unzip '{path.name}' into {self._rel(dest_dir / folder_name)}", quiet,
                                  f"Preview: {path.name}",
-                                 f"Would be unzipped into: {self._rel(dest_dir / folder_name)}")
+                                 f"Would be unzipped into: {self._rel(dest_dir / folder_name)}",
+                                 {"file": path.name, "rule": "Unzipped",
+                                  "summary": f"Would be unzipped into {self._rel(dest_dir / folder_name)}",
+                                  "would": {"kind": "unzip", "dst": str(dest_dir / folder_name)}})
         try:
             out = extract_archive(path, dest_dir, folder_name, int(settings.get("max_extract_mb", 4096)) * 1024 * 1024)
         except (ArchiveError, zipfile.BadZipFile, tarfile.TarError, OSError, RuntimeError, EOFError) as exc:
