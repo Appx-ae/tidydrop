@@ -19,3 +19,4 @@
 - [x] **v1.1 · Visual Rule Builder:** Add and test custom `rules.yaml` rules directly inside Settings without editing YAML by hand
 - [ ] **v1.2 · Multiple Watched Folders:** Watch Desktop or client transfer folders alongside Downloads with per-folder rule sets
 - [ ] **v1.2 · Signed & Notarized Installers:** Apple Developer notarization and Windows code signing for zero first-run Gatekeeper / SmartScreen prompts
+- [ ] **v1.4 · Menu Bar Panel:** Click the TidyDrop icon to open a small glass panel under it: the Auto / Preview / Pause switch, the file being sorted right now, this week's totals, the last two files, a drop box to test a file against your rules, and shortcuts to Clean up, Activity, Rules and Undo last. Right-click keeps the current menu. macOS first, then Windows
