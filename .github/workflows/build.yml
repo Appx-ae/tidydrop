@@ -2,8 +2,7 @@
 # Every push builds the Windows installer. GitHub's Macs are used only for a release:
 # other Mac checks run on the maintainer's own Mac. Pushing a tag like "v1.0.1" builds all and
 # also publishes a Release with "TidyDrop Setup.exe" and "TidyDrop.dmg" attached.
-# Releases, and runs started by hand (test builds), are signed with the Apple Developer ID and
-# checked by Apple. Other builds get an ad-hoc signature, so everyday pushes don't wait for Apple.
+# The Mac app is signed with the Apple Developer ID and checked by Apple, or nothing is published.
 name: Build
 
 on:
@@ -50,7 +49,7 @@ jobs:
         run: ./scripts/build_windows.ps1
 
       - name: Apple signing (Developer ID certificate and notarization key)
-        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        if: runner.os == 'macOS'
         env:
           REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}

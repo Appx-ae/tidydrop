@@ -2,7 +2,7 @@
 
 All notable changes to TidyDrop are documented in this file.
 
-## [Unreleased]
+## [1.3.2] - 2026-12-21
 
 ### Changed
 - **Mac: signed and checked by Apple**: TidyDrop opens from Applications with a normal Open question.
