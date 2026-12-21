@@ -1,5 +1,6 @@
 # Builds the Windows installer and the Mac disk image on GitHub's own machines.
-# Every push runs the tests and builds both. Pushing a tag like "v1.0.1"
+# Every push builds the Windows installer. GitHub's Macs are used only for a release:
+# other Mac checks run on the maintainer's own Mac. Pushing a tag like "v1.0.1" builds all and
 # also publishes a Release with "TidyDrop Setup.exe" and "TidyDrop.dmg" attached.
 name: Build
 
@@ -31,7 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, macos-15-intel]   # Windows, Apple Silicon Mac, Intel Mac
+        # A release: Windows, Apple Silicon Mac, Intel Mac. Anything else: Windows only.
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["windows-latest", "macos-latest", "macos-15-intel"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
