@@ -5,8 +5,11 @@ and small helpers for opening things with the operating system."""
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 from . import APP_NAME
@@ -15,6 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TRASH_NAME = "Recycle Bin" if sys.platform == "win32" else "Trash"
 FROZEN = bool(getattr(sys, "frozen", False))
 INSTANCE_PORT = 47653  # local-only socket: stops a second copy running, and lets the installer ask the app to quit
+WINDOW_PORT = 47654    # held while the Settings window is open, so an update doesn't close it
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
@@ -71,6 +75,41 @@ def _windows_known_downloads() -> Path | None:
 
 def same_path(a: Path | str, b: Path | str) -> bool:
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def bundled_text(name: str) -> str:
+    """A text file that ships with the app: next to the code when built (PyInstaller), else in the project."""
+    for base in (Path(getattr(sys, "_MEIPASS", "")), PROJECT_ROOT):
+        path = base / name
+        if path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace")
+    return ""
+
+
+def hold_window_port() -> None:
+    """Settings window: show that it is open. The system frees the port when the process ends."""
+    def hold() -> None:
+        while True:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                sock.bind(("127.0.0.1", WINDOW_PORT))
+                sock.listen(1)
+                threading.Event().wait()
+            except OSError:  # another Settings window has it: take over when that one closes
+                sock.close()
+                time.sleep(2)
+
+    threading.Thread(target=hold, daemon=True, name="window-port").start()
+
+
+def window_open() -> bool:
+    """Is a Settings window open (in its own process)?"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", WINDOW_PORT))
+            return False
+        except OSError:
+            return True
 
 
 def open_in_system(path: Path) -> None:

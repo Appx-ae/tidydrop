@@ -43,6 +43,7 @@ python -m PyInstaller --noconfirm --clean --windowed \
   --icon assets/icon.icns \
   --add-data "LICENSE:." \
   --add-data "NOTICE:." \
+  --add-data "CHANGELOG.md:." \
   --osx-bundle-identifier com.tidydrop.app \
   --hidden-import pystray._darwin \
   --hidden-import webview.platforms.cocoa \

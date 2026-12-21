@@ -2,6 +2,19 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Know about updates**: a notification when a new version is ready, once per version, and a line at
+  the top of the TidyDrop menu to restart and update.
+- **What's new**: after an update, the Settings window shows once what changed. No need to open GitHub.
+- **Download from the menu**: with automatic updates off, TidyDrop tells you once about a new version
+  and you can download it from the menu.
+
+### Fixed
+- An update never interrupts your work: TidyDrop waits until no file is being moved and its window is
+  closed before it restarts.
+
 ## [1.3.0] - 2026-12-04
 
 ### Added

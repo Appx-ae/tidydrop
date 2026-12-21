@@ -73,7 +73,7 @@ def _exe_unlocked(path: Path) -> bool:
         return False
 
 
-def stop_running_app(timeout: float = 10) -> None:
+def stop_running_app(timeout: float = 30) -> None:
     """Ask a running copy to quit (it listens on a local-only port)."""
     try:
         with socket.create_connection(("127.0.0.1", INSTANCE_PORT), timeout=2) as conn:

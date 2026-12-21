@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -56,6 +57,8 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
         icon.update_menu()
 
     watcher.on_pause_change = refresh  # paused or resumed from the Settings window
+    if updates is not None:
+        updates.on_change = refresh
 
     def toggle_pause(_icon, _item) -> None:
         watcher.paused = not watcher.paused
@@ -104,10 +107,15 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
             notify(APP_NAME, "Checking for updates...")
             threading.Thread(target=updates.check_now, args=(True,), daemon=True).start()
 
+    def update_now(_icon, _item) -> None:
+        threading.Thread(target=updates.menu_clicked, daemon=True).start()
+
     def quit_app(_icon, _item) -> None:
         icon.stop()
 
     icon.menu = Menu(
+        Item(lambda _item: updates.menu_label if updates else "", update_now,
+             visible=lambda _item: bool(updates and updates.menu_label)),
         Item(lambda _item: f"Watching: {org.cfg.watch_folder}", None, enabled=False),
         Menu.SEPARATOR,
         Item("Settings and activity log...", open_settings, default=True),
@@ -129,13 +137,17 @@ def run_tray(org: Organizer, watcher: Watcher, config_folder: Path, startup_prob
 
     first_run = org.state.last_run == 0
 
+    pretend = os.environ.get("TIDYDROP_FAKE_UPDATE", "").split(":")  # e.g. ready:9.9.9, only from source
+    if updates is not None and len(pretend) == 2:
+        threading.Timer(2, updates.pretend, pretend).start()
+
     def setup(_icon) -> None:
         _icon.visible = True
         refresh()
         if startup_problem:
             notify("Rules file has a mistake", f"Using the built-in rules for now. {startup_problem}"[:250])
         elif updated_to:
-            notify(f"{APP_NAME} updated to v{updated_to}", "Everything is set up as before. See what's new on GitHub.")
+            notify(f"{APP_NAME} updated to v{updated_to}", "Everything is set up as before. Open Settings to see what is new.")
         elif first_run:
             where = "menu bar" if sys.platform == "darwin" else "icon by the clock"
             loose = len(org.loose_files())

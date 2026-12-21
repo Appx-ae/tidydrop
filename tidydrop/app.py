@@ -14,7 +14,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Callable
 
-from . import APP_NAME, ORIGIN, __version__, about_line
+from . import APP_NAME, ORIGIN, __version__, about_line, whatsnew
 from .config import ConfigError, default_config, load_config
 from .journal import Journal
 from .paths import FROZEN, INSTANCE_PORT, app_data_dir, launch_self
@@ -125,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
     folder = (args.config_dir or app_data_dir()).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
+    whatsnew.begin(folder)  # first, because it looks at what an earlier version left here
     _setup_logging(folder, args.verbose)
 
     # ---- Windows app: install / uninstall
@@ -209,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     from . import updater
 
     updated_to = updater.consume_marker(folder)
-    updates = updater.BackgroundUpdater(folder, lambda: org.cfg.settings, org.notify)
+    updates = updater.BackgroundUpdater(folder, lambda: org.cfg.settings, org.notify, moving=org.lock, state=state)
     updates.start()
 
     watcher = Watcher(org, folder)
@@ -236,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         updates.stop()
         watcher.stop()
+        org.lock.acquire(timeout=45)  # never quit in the middle of moving a file
         guard.close()
         log.info("%s stopped", APP_NAME)
     return 0

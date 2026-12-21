@@ -21,14 +21,14 @@ from datetime import datetime
 from pathlib import Path
 
 from . import (APP_NAME, COPYRIGHT, LICENSE_ID, LICENSE_NAME, LICENSE_URL, ORIGIN, PROJECT_URL, RELEASES_URL,
-               __version__, autostart)
+               __version__, autostart, whatsnew)
 from .ai import OllamaClient
 from .config import (DEFAULT_SETTINGS, ConfigError, clean_rule, ensure_rules_file, load_config, load_settings,
                      parse_rules, replace_rules, rules_comment_lines, save_settings)
 from .journal import Journal
 from .metadata import FileInfo
 from .naming import build_filename, sanitize_filename
-from .paths import FROZEN, INSTANCE_PORT, PROJECT_ROOT, TRASH_NAME, default_downloads_dir, open_in_system
+from .paths import FROZEN, INSTANCE_PORT, TRASH_NAME, bundled_text, default_downloads_dir, open_in_system
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -110,7 +110,19 @@ class SettingsApi:
             "activity": self.get_activity(),
             "initialTab": self._initial_tab,
             "lastCleanup": self.last_cleanup(),
+            "news": whatsnew.pending(self._folder),
+            "update": self._waiting_update(),
         }
+
+    def _waiting_update(self) -> str | None:
+        """The newer version the background app found, if it is still newer than this one."""
+        from .updater import is_newer
+
+        found = self._state.get("update")
+        return found if FROZEN and found and is_newer(found, __version__) else None
+
+    def news_read(self) -> None:
+        whatsnew.mark_read(self._folder)
 
     def get_activity(self, limit: int = 300) -> list[dict]:
         settings, _ = self._settings()
@@ -501,6 +513,8 @@ class SettingsApi:
     def install_update(self) -> dict:
         from . import updater
 
+        if self._progress["phase"] == "cleaning":  # the update closes this window
+            return {"ok": False, "error": "Wait until the clean up is finished, then update."}
         try:
             update = updater.check()
             if not update:
@@ -558,18 +572,11 @@ class SettingsApi:
 
     # ------------------------------------------------------------ about
     def about(self) -> dict:
-        def bundled(name: str) -> str:
-            # Inside the built app LICENSE/NOTICE sit next to the code (PyInstaller); from source, in the project.
-            for base in (Path(getattr(sys, "_MEIPASS", "")), PROJECT_ROOT):
-                path = base / name
-                if path.is_file():
-                    return path.read_text(encoding="utf-8", errors="replace")
-            return ""
         return {
             "version": __version__, "licenseId": LICENSE_ID, "licenseName": LICENSE_NAME,
             "copyright": COPYRIGHT, "projectUrl": PROJECT_URL, "releasesUrl": RELEASES_URL,
             "licenseUrl": LICENSE_URL, "origin": ORIGIN,
-            "licenseText": bundled("LICENSE"), "noticeText": bundled("NOTICE"),
+            "licenseText": bundled_text("LICENSE"), "noticeText": bundled_text("NOTICE"),
         }
 
     def open_link(self, which: str) -> None:
@@ -1285,6 +1292,16 @@ select.rb-in option{background:var(--solid);color:var(--text)}
   .tbar b,.job,.seg::before{transition:none}
   .rb-rule,.rb-mv,.rb-x,.rb-anim{transition:none;animation:none}
 }
+/* ------------------------------------------------------------------ what's new */
+.news{width:min(520px,86vw);max-height:80vh;padding:20px 22px;border:1px solid var(--line2);border-radius:var(--r-panel);
+  background:#101626;color:var(--text);box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.news[open]{display:flex;flex-direction:column;gap:14px}
+.news::backdrop{background:rgba(4,6,11,.6)}
+.news h2{font-size:17px;margin:0}
+.news dl{margin:0;overflow-y:auto;display:grid;gap:12px}
+.news dt{font-weight:600;font-size:13.5px}
+.news dd{margin:2px 0 0;font-size:13px;line-height:1.5;color:var(--soft)}
+.news .btn{align-self:flex-end}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute">
@@ -1618,6 +1635,11 @@ select.rb-in option{background:var(--solid);color:var(--text)}
 </div>
 <div class="toast" id="toast"><svg width="16" height="16"><use href="#i-check"/></svg><span id="toastText">Saved</span></div>
 
+<dialog class="news" id="news" aria-labelledby="newsTitle">
+  <h2 id="newsTitle"></h2>
+  <dl id="newsList"></dl>
+  <button class="btn primary" id="newsOk" autofocus>Continue</button>
+</dialog>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -2331,6 +2353,20 @@ $$("[data-link]").forEach(el => el.onclick = e => { e.preventDefault(); api("ope
 
 /* ---------- updates ---------- */
 let updAvailable = null;
+function offerUpdate(version){
+  updAvailable = version;
+  $("#updNote").textContent = "v" + version + " is available."; $("#updNote").style.color = "var(--teal)";
+  $("#updText").textContent = "Update to v" + version;
+}
+/* Shown once after an update. */
+function showNews(news){
+  const box = $("#news");
+  $("#newsTitle").textContent = "What's new in TidyDrop " + news.version;
+  $("#newsList").innerHTML = news.items.map(n => `<div>${n.title ? `<dt>${esc(n.title)}</dt>` : ""}<dd>${esc(n.text)}</dd></div>`).join("");
+  box.addEventListener("close", () => api("news_read"), {once: true});
+  $("#newsOk").onclick = () => box.close();
+  box.showModal();
+}
 $("#updBtn").onclick = async () => {
   const btn = $("#updBtn"), note = $("#updNote"); btn.setAttribute("disabled", "");
   try {
@@ -2346,8 +2382,7 @@ $("#updBtn").onclick = async () => {
     note.style.color = "";
     if (!r.available){ note.textContent = "You have the latest version."; $("#updText").textContent = "Check for updates"; return; }
     if (!r.canInstall){ note.textContent = "v" + r.latest + " is available on GitHub."; $("#updText").textContent = "Open releases"; btn.onclick = () => api("open_releases"); return; }
-    updAvailable = r.latest; note.textContent = "v" + r.latest + " is available."; note.style.color = "var(--teal)";
-    $("#updText").textContent = "Update to v" + r.latest;
+    offerUpdate(r.latest);
   } finally { btn.removeAttribute("disabled"); }
 };
 
@@ -2703,6 +2738,8 @@ window.addEventListener("focus", () => { if (rbPage.classList.contains("on") && 
   fill(S); saved = snapshot(); changed(); renderActivity(S.activity);
   CU.folder = S.watchDisplay; $("#cuTrashLabel").textContent = "To the " + S.trashName; renderUndoBox(S.lastCleanup); loadAbout();
   if (S.initialTab) show(S.initialTab);
+  if (S.update) offerUpdate(S.update);
+  if (S.news) showNews(S.news);
   if (S.settingsProblem) toast("settings.yaml has a mistake, showing defaults: " + S.settingsProblem, true);
   LV.data = {running: S.running, paused: S.paused, pending: [], current: null};
   renderOverview(); loadSummary(); if (ovVisible()) requestAnimationFrame(layoutFlow);

@@ -31,14 +31,16 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import APP_NAME, __version__
-from .paths import FROZEN, INSTANCE_PORT, NO_WINDOW
+from . import APP_NAME, __version__, whatsnew
+from .paths import FROZEN, INSTANCE_PORT, NO_WINDOW, window_open
+from .state import State
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,8 @@ DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 ALLOWED_PREFIXES = (DOWNLOAD_PREFIX, "https://github.com/walidriachy/tidydrop/releases/download/")
 FIRST_CHECK_AFTER = 20          # seconds after start (let the app settle first)
 CHECK_EVERY = 6 * 3600
+LOOK_AGAIN = 20                 # seconds until a waiting update looks again whether it may restart
+CLOSING_TIME = 60               # seconds the installer gets to close this app
 MARKER = "update.json"          # written before updating, read by the new version
 DETACHED = 0x00000008           # DETACHED_PROCESS (Windows)
 
@@ -288,7 +292,7 @@ _MAC_SWAP = r"""#!/bin/sh
 # TidyDrop updater helper: replace the app bundle, then reopen it.
 APP="$1"; NEW="$2"; MNT="$3"
 i=0
-while pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done
+while pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1 && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
 pkill -f "$APP/Contents/MacOS/" >/dev/null 2>&1
 sleep 0.5
 rm -rf "$APP.previous"
@@ -302,13 +306,17 @@ open "$APP"
 """
 
 
-def apply(update: Update, config_folder: Path) -> None:
-    """Download, verify and start installing. The running app is closed by the installer/helper."""
+def prepare(update: Update) -> Path:
+    """Download and verify, install nothing yet. Returns the downloaded file."""
     if not FROZEN:
         raise UpdateError("Automatic updates work in the installed app (not when running from source)")
     verify_update(update)  # refuses anything not signed with the publisher's key
-    work = Path(tempfile.mkdtemp(prefix="tidydrop-update-"))
-    package = download(update, work)
+    return download(update, Path(tempfile.mkdtemp(prefix="tidydrop-update-")))
+
+
+def install(update: Update, package: Path, config_folder: Path) -> None:
+    """Start installing a prepared download. The running app is closed by the installer/helper."""
+    work = package.parent
     (config_folder / MARKER).write_text(json.dumps({"from": __version__, "to": update.version}), encoding="utf-8")
 
     if sys.platform == "win32":
@@ -337,6 +345,11 @@ def apply(update: Update, config_folder: Path) -> None:
     raise UpdateError("Automatic updates are available on Windows and macOS")
 
 
+def apply(update: Update, config_folder: Path) -> None:
+    """Download, verify and install right away (the button in the Settings window)."""
+    install(update, prepare(update), config_folder)
+
+
 def consume_marker(config_folder: Path) -> str | None:
     """After an update: the version we were updated to (once), else None."""
     path = config_folder / MARKER
@@ -349,15 +362,24 @@ def consume_marker(config_folder: Path) -> str | None:
 
 
 class BackgroundUpdater:
-    """Checks now and then while the app runs."""
+    """Checks now and then while the app runs, and restarts into a new version only when that disturbs nobody."""
 
-    def __init__(self, config_folder: Path, settings: Callable[[], dict], notify: Callable[[str, str], None]):
+    def __init__(self, config_folder: Path, settings: Callable[[], dict], notify: Callable[[str, str], None],
+                 moving: threading.RLock | None = None, state: State | None = None,
+                 window_open: Callable[[], bool] = window_open):
         self.folder = config_folder
         self.settings = settings
         self.notify = notify
+        self.moving = moving or threading.RLock()  # held while a file is being moved
+        self.state = state or State(config_folder / "state.json")
+        self.window_open = window_open
+        self.on_change: Callable[[], None] | None = None  # the menu has to be drawn again
+        self.available: Update | None = None  # waits for someone to choose Download
+        self.ready: tuple[Update, Path] | None = None  # downloaded, waits for the restart
+        self._wanted = False  # someone chose to restart
+        self._next_check = 0.0
         self._stop = threading.Event()
         self._lock = threading.Lock()
-        self._announced: str | None = None
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True, name="updates").start()
@@ -365,16 +387,94 @@ class BackgroundUpdater:
     def stop(self) -> None:
         self._stop.set()
 
+    def _auto(self) -> bool:
+        return bool(self.settings().get("auto_update", True))
+
     def _loop(self) -> None:
         if self._stop.wait(FIRST_CHECK_AFTER):
             return
         while True:
-            self.check_now(user=False)
-            if self._stop.wait(CHECK_EVERY):
+            if self.ready:
+                self.try_install()
+            elif time.monotonic() >= self._next_check:
+                self._next_check = time.monotonic() + CHECK_EVERY
+                self.check_now(user=False)
+            if self._stop.wait(LOOK_AGAIN):
                 return
 
-    def check_now(self, user: bool) -> str:
-        """user=True when someone clicked 'Check for updates' (then always installs)."""
+    # ------------------------------------------------------------ what people see
+    @property
+    def menu_label(self) -> str:
+        """The line at the top of the tray menu, or nothing."""
+        if self.ready:
+            return f"Restart to update to {self.ready[0].version}"
+        return f"Download version {self.available.version}" if self.available else ""
+
+    def menu_clicked(self) -> None:
+        if not self.ready:
+            self.check_now(user=True, restart=False)
+            return
+        self._wanted = True
+        if self.window_open():
+            self.notify("Close the TidyDrop window first", "TidyDrop then restarts and updates by itself.")
+        elif self.try_install() == "busy":
+            self.notify(APP_NAME, "TidyDrop is moving a file. It restarts and updates right after that.")
+
+    def _changed(self) -> None:
+        update = self.ready[0] if self.ready else self.available
+        self.state.set("update", update.version if update else None)  # for the Settings window
+        if self.on_change:
+            self.on_change()
+
+    def _tell_once(self, key: str, title: str, message: str) -> None:
+        if whatsnew.told(self.folder) != key:
+            whatsnew.set_told(self.folder, key)
+            self.notify(title, message)
+
+    # ------------------------------------------------------------ installing
+    def try_install(self) -> str:
+        """Restart into the downloaded version, unless a file is being moved or the window is open."""
+        if not self.ready:
+            return "nothing"
+        update, package = self.ready
+        if not package.exists():  # the system cleaned up its temporary files: download it again
+            self.ready, self._next_check = None, 0.0
+            self._changed()
+            return "gone"
+        by_itself = self._auto() or self._wanted
+        waits = self.window_open()
+        if waits or not by_itself:
+            how = "Close the TidyDrop window and it updates by itself." if by_itself and waits else \
+                "Choose Restart to update in the TidyDrop menu. It takes a few seconds."
+            self._tell_once(f"ready:{update.version}", f"{APP_NAME} {update.version} is ready", how)
+            return "waiting"
+        if not self.moving.acquire(blocking=False):
+            return "busy"
+        try:  # holding the lock, so no new file is started while the app closes
+            self._tell_once(f"ready:{update.version}", f"{APP_NAME} {update.version} is ready",
+                            "TidyDrop restarts by itself in a moment.")
+            self.ready = None
+            install(update, package, self.folder)
+            self._stop.wait(CLOSING_TIME)
+            return "updating"
+        except Exception as exc:
+            self._failed(exc)
+            return "error"
+        finally:
+            self.moving.release()
+
+    def _failed(self, exc: Exception) -> None:
+        log.warning("Update failed: %s", exc)
+        self.ready, self._wanted = None, False
+        self._changed()
+        self.notify("Update failed", f"{friendly_error(exc)}\nDownload it from {RELEASES_PAGE}"[:250])
+
+    def check_now(self, user: bool, restart: bool = True) -> str:
+        """user=True when someone clicked 'Check for updates' (then always downloads, and restarts when it can)."""
+        if self.ready:
+            if user:
+                self.menu_clicked()
+            return "ready"
         if not self._lock.acquire(blocking=False):
             return "already checking"
         try:
@@ -386,26 +486,42 @@ class BackgroundUpdater:
                     self.notify("Couldn't check for updates", friendly_error(exc))
                 return "error"
             if not update:
+                self.available = None
+                self._changed()
                 if user:
                     self.notify(APP_NAME, f"You have the latest version (v{__version__}).")
                 return "latest"
-            if not FROZEN:
-                self.notify(f"{APP_NAME} v{update.version} is available", RELEASES_PAGE)
-                return "available"
-            if user or self.settings().get("auto_update", True):
-                self.notify(f"Updating {APP_NAME} to v{update.version}",
-                            "Downloading the update. TidyDrop restarts by itself in a moment.")
-                try:
-                    apply(update, self.folder)
-                except Exception as exc:
-                    log.warning("Update failed: %s", exc)
-                    self.notify("Update failed", f"{friendly_error(exc)}\nDownload it from {RELEASES_PAGE}"[:250])
-                    return "error"
-                return "updating"
-            if self._announced != update.version:
-                self._announced = update.version
-                self.notify(f"{APP_NAME} v{update.version} is available",
-                            "Open the TidyDrop menu > Check for updates to install it.")
-            return "available"
+            if not user and not self._auto():
+                return self._offer(update)
+            if user:
+                self.notify(APP_NAME, f"Downloading version {update.version}.")
+            try:
+                self.ready, self.available = (update, prepare(update)), None
+            except Exception as exc:
+                self._failed(exc)
+                return "error"
+            self._wanted = user and restart
+            self._changed()
         finally:
             self._lock.release()
+        return self.try_install()
+
+    def _offer(self, update: Update) -> str:
+        """Automatic updates are off: say once that there is one, and leave the download to them."""
+        self.available = update
+        self._changed()
+        self._tell_once(f"available:{update.version}", f"{APP_NAME} {update.version} is available",
+                        f"Choose Download version {update.version} in the TidyDrop menu.")
+        return "available"
+
+    def pretend(self, phase: str, version: str) -> None:
+        """For trying out the notices when running from source, where nothing can be updated."""
+        if FROZEN:
+            return
+        update = Update(version, "", 0, None, RELEASES_PAGE)
+        if phase == "ready":
+            self.ready = (update, self.folder)
+            self.try_install()
+            self._changed()
+        else:
+            self._offer(update)

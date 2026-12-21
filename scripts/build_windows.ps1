@@ -24,6 +24,7 @@ if ($LASTEXITCODE -ne 0) { throw "Tests failed - not building." }
     --version-file assets\version_info.txt `
     --add-data "LICENSE;." `
     --add-data "NOTICE;." `
+    --add-data "CHANGELOG.md;." `
     --hidden-import pystray._win32 `
     --hidden-import webview.platforms.edgechromium `
     --hidden-import webview.platforms.winforms `

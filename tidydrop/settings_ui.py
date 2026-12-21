@@ -15,7 +15,7 @@ from . import APP_NAME, __version__, autostart
 from .ai import OllamaClient
 from .config import DEFAULT_SETTINGS, ConfigError, ensure_rules_file, load_config, load_settings, save_settings
 from .journal import Journal
-from .paths import TRASH_NAME, app_data_dir, default_downloads_dir, open_in_system
+from .paths import TRASH_NAME, app_data_dir, default_downloads_dir, hold_window_port, open_in_system
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -26,6 +26,7 @@ DUPLICATE_CHOICES = {"trash": f"Move exact copies to the {TRASH_NAME}", "keep": 
 def run_settings(folder: Path | None = None, tab: str | None = None) -> None:
     """Open Settings: the modern web-view window, or the classic window if no web view is available."""
     folder = folder or app_data_dir()
+    hold_window_port()
     try:
         from .settings_web import run_web_settings
     except Exception as exc:  # pywebview missing on this system
