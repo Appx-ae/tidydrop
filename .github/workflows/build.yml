@@ -1,6 +1,8 @@
 # Builds the Windows installer and the Mac disk image on GitHub's own machines.
 # Every push runs the tests and builds both. Pushing a tag like "v1.0.1"
 # also publishes a Release with "TidyDrop Setup.exe" and "TidyDrop.dmg" attached.
+# Releases, and runs started by hand (test builds), are signed with the Apple Developer ID and
+# checked by Apple. Other builds get an ad-hoc signature, so everyday pushes don't wait for Apple.
 name: Build
 
 on:
@@ -45,6 +47,18 @@ jobs:
         shell: pwsh
         run: ./scripts/build_windows.ps1
 
+      - name: Apple signing (Developer ID certificate and notarization key)
+        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        env:
+          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: bash scripts/mac_signing_setup.sh
+
       - name: Build Mac disk image
         if: runner.os == 'macOS'
         run: |
@@ -59,6 +73,28 @@ jobs:
           else
             dist/TidyDrop.app/Contents/MacOS/TidyDrop --check-updates --config-dir "$RUNNER_TEMP/tdcheck"
           fi
+
+      # What people download, checked the way macOS checks it. A release stops here when Apple's
+      # approval is missing from the disk image or from the app inside it.
+      - name: Check macOS accepts the download
+        if: runner.os == 'macOS' && env.MAC_SIGNING == '1'
+        run: |
+          set -euo pipefail
+          accepted() {
+            echo "$1"
+            if [[ "$1" != *"source=Notarized Developer ID"* ]]; then
+              echo "::error::macOS would still warn about TidyDrop."; exit 1
+            fi
+          }
+          DMG=$(ls dist/*.dmg | head -1)
+          xcrun stapler validate "$DMG"
+          accepted "$(spctl --assess --type open --context context:primary-signature -vv "$DMG" 2>&1 || true)"
+          MNT=$(mktemp -d)
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT"
+          codesign --verify --deep --strict --verbose=2 "$MNT/TidyDrop.app"
+          xcrun stapler validate "$MNT/TidyDrop.app"
+          accepted "$(spctl --assess --type execute -vv "$MNT/TidyDrop.app" 2>&1 || true)"
+          hdiutil detach "$MNT" || hdiutil detach -force "$MNT" || true
 
       - name: Screenshot the Mac disk image window
         if: runner.os == 'macOS'

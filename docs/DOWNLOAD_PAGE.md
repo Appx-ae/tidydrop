@@ -1,16 +1,15 @@
 # Download-page copy: "What to expect the first time"
 
-TidyDrop isn't signed with a paid Apple / Microsoft certificate yet, so each
-system shows one warning on the very first launch. Showing these steps right
-next to the download buttons (or right after someone clicks one) removes the
-surprise. After the first launch TidyDrop opens normally and updates itself,
-and updates never show the warning again.
+The Mac app is signed and checked by Apple: macOS only asks once whether to open
+an app from the internet. The Windows app isn't signed with a paid Microsoft
+certificate yet, so Windows shows one warning on the very first launch. Showing
+these steps right next to the download buttons (or right after someone clicks
+one) removes the surprise. After that TidyDrop opens normally and updates itself.
 
-## Mac without any prompt (Terminal one-liner)
+## Mac with one line in Terminal
 
 Worth offering as a "for Terminal users" option. It downloads with `curl`, verifies the SHA-256,
-installs into Applications and opens TidyDrop. macOS only asks about files a browser downloaded,
-so there is no "Open Anyway" step:
+installs into Applications and opens TidyDrop:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/install-mac.sh | bash
@@ -21,9 +20,8 @@ curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/insta
 **Mac**
 1. Open the downloaded `TidyDrop.dmg` and drag TidyDrop into Applications.
    (Intel Mac? Use `TidyDrop-Intel.dmg`. Check Apple menu > About This Mac.)
-2. Open TidyDrop. macOS says it "could not verify" TidyDrop: click **Done**.
-3. Open **System Settings > Privacy & Security**, scroll down and click
-   **Open Anyway**, then confirm. You only do this once.
+2. Open TidyDrop from Applications and click **Open** when macOS asks.
+3. Click **Allow** so it can tidy your Downloads folder.
 
 **Windows**
 1. Run `TidyDrop.Setup.exe`.
@@ -35,17 +33,15 @@ curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/insta
 ```html
 <section class="first-launch" aria-label="First launch steps">
   <h3>First launch only</h3>
-  <p>TidyDrop is open source and not yet notarized by Apple or signed by Microsoft,
-     so your computer asks once. After that it opens normally and updates itself.</p>
+  <p>Your computer asks once. After that TidyDrop opens normally and updates itself.</p>
   <div class="first-launch-cols">
     <div>
       <h4>Mac</h4>
       <ol>
         <li>Open <code>TidyDrop.dmg</code> and drag TidyDrop into Applications
             (Intel Mac: <a href="https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop-Intel.dmg">TidyDrop-Intel.dmg</a>).</li>
-        <li>Open TidyDrop and click <strong>Done</strong> on the warning.</li>
-        <li>Go to <strong>System Settings &rsaquo; Privacy &amp; Security</strong>, scroll down,
-            click <strong>Open Anyway</strong> and confirm.</li>
+        <li>Open TidyDrop from Applications and click <strong>Open</strong> when macOS asks.</li>
+        <li>Click <strong>Allow</strong> so it can tidy your Downloads folder.</li>
       </ol>
     </div>
     <div>

@@ -99,13 +99,13 @@ Download the latest installer from [**GitHub Releases**](https://github.com/Appx
 
 ### macOS
 
-**Quickest: one line in Terminal, no security prompts.** Open **Terminal** (Applications → Utilities) and paste:
+**Quickest: one line in Terminal.** Open **Terminal** (Applications → Utilities) and paste:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/install-mac.sh | bash
 ```
 
-It picks the right build for your Mac, checks its SHA-256 fingerprint, installs it into Applications and opens it. Because it doesn't come through a browser, macOS doesn't ask you to approve it ([read the script](scripts/install-mac.sh)).
+It picks the right build for your Mac, checks its SHA-256 fingerprint, installs it into Applications and opens it ([read the script](scripts/install-mac.sh)).
 
 **Or with the disk image (`TidyDrop.dmg`):**
 
@@ -113,9 +113,7 @@ It picks the right build for your Mac, checks its SHA-256 fingerprint, installs 
    - **Apple Silicon (M1 and later):** [**`TidyDrop.dmg`**](https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop.dmg)
    - **Intel:** [**`TidyDrop-Intel.dmg`**](https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop-Intel.dmg)
 2. Open it and drag **TidyDrop** into **Applications**.
-3. Open TidyDrop from Applications. Because open-source releases are not notarized with a paid Apple Developer certificate yet, macOS blocks the first launch:
-   - Click **Done** on the warning, then open **Apple menu → System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to *"TidyDrop" was blocked*, then confirm with **Open Anyway** and your password.
-   - On older macOS (14 Sonoma and earlier) you can instead **right-click TidyDrop → Open → Open**.
+3. Open TidyDrop from Applications and click **Open** when macOS asks. TidyDrop is signed and checked by Apple, so there is no other warning.
 4. Click **Allow** when macOS asks for access to your `Downloads` folder. TidyDrop runs quietly in your menu bar (top right of the screen) with no Dock icon, and asks once whether to start at login.
 
 ### Windows (`TidyDrop.Setup.exe`)
