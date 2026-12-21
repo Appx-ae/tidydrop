@@ -2,6 +2,12 @@
 
 All notable changes to TidyDrop are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Mac: signed and checked by Apple**: TidyDrop opens from Applications with a normal Open question.
+  No more "Open Anyway" in System Settings. The app you already have updates itself as before.
+
 ## [1.3.1] - 2026-12-21
 
 ### Added

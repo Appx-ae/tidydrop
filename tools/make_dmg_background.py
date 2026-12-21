@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
 """Draws the background of the Mac disk image window (assets/dmg-background.png
-and @2x). It shows where to drag TidyDrop and the one-time "Open Anyway" steps
-macOS needs for apps that aren't notarized by Apple.
+and @2x). It shows where to drag TidyDrop and the steps for the first launch:
+with --notarized (releases) the two questions macOS asks, otherwise the one-time
+"Open Anyway" steps for a build that Apple hasn't checked.
 
 Window is 660 x 440 points. Icons sit at (165, 160) and (495, 160).
 """
@@ -42,7 +43,7 @@ def font(kind: str, size: int, weight: int | None = None) -> ImageFont.FreeTypeF
     return ImageFont.load_default(size)
 
 
-def draw(scale: int) -> Image.Image:
+def draw(scale: int, notarized: bool) -> Image.Image:
     s = scale
     img = Image.new("RGB", (W * s, H * s), (7, 11, 21))
     # soft teal glow, top right (like the app)
@@ -76,14 +77,24 @@ def draw(scale: int) -> Image.Image:
     d.rounded_rectangle([left, top, right, bottom], radius=14 * s, fill=(13, 19, 35), outline=(40, 50, 72), width=s)
     d.line([(left + 40 * s, top), (right - 40 * s, top)], fill=teal, width=max(1, int(1.5 * s)))
     d.text((left + 20 * s, top + 22 * s), "FIRST LAUNCH ONLY", font=font("mono", 11 * s), fill=teal, anchor="lm")
-    d.text((right - 20 * s, top + 22 * s), "Not yet notarized by Apple: macOS asks once",
+    d.text((right - 20 * s, top + 22 * s),
+           "Signed and checked by Apple" if notarized else "Not checked by Apple: macOS asks once",
            font=font("regular", 11 * s), fill=dim, anchor="rm")
 
-    steps = [
-        ("1", "Open TidyDrop", "from Applications"),
-        ("2", "Click Done", "on the warning"),
-        ("3", "Open Anyway", "in Privacy & Security"),
-    ]
+    if notarized:
+        steps = [
+            ("1", "Open TidyDrop", "from Applications"),
+            ("2", "Click Open", "when macOS asks"),
+            ("3", "Click Allow", "for your Downloads folder"),
+        ]
+        footer = "TidyDrop then sits in the menu bar at the top of the screen, and updates itself."
+    else:
+        steps = [
+            ("1", "Open TidyDrop", "from Applications"),
+            ("2", "Click Done", "on the warning"),
+            ("3", "Open Anyway", "in Privacy & Security"),
+        ]
+        footer = "Privacy & Security is in System Settings. After that TidyDrop opens normally and updates itself."
     col = (right - left - 40 * s) / 3
     for i, (num, head, sub) in enumerate(steps):
         cx = left + 20 * s + col * i
@@ -95,17 +106,16 @@ def draw(scale: int) -> Image.Image:
         if i < 2:
             ax = cx + col - 14 * s
             d.text((ax, cy), "\u203a", font=font("regular", 22 * s), fill=dim, anchor="mm")
-    d.text((W * s / 2, bottom - 16 * s),
-           "Privacy & Security is in System Settings. After that TidyDrop opens normally and updates itself.",
-           font=font("regular", 11 * s), fill=dim, anchor="mm")
+    d.text((W * s / 2, bottom - 16 * s), footer, font=font("regular", 11 * s), fill=dim, anchor="mm")
     return img
 
 
 def main() -> None:
     out = ROOT / "assets"
     out.mkdir(exist_ok=True)
-    draw(1).save(out / "dmg-background.png")
-    draw(2).save(out / "dmg-background@2x.png")
+    notarized = "--notarized" in sys.argv[1:]
+    draw(1, notarized).save(out / "dmg-background.png")
+    draw(2, notarized).save(out / "dmg-background@2x.png")
     print(f"DMG backgrounds written to {out}")
 
 

@@ -1,15 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright (c) 2026 walidriachy (https://github.com/Appx-ae/tidydrop)
-# TidyDrop one-line installer for Mac (no "Open Anyway" step).
+# TidyDrop one-line installer for Mac.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Appx-ae/tidydrop/main/scripts/install-mac.sh | bash
 #
 # Downloads the newest release straight from GitHub with curl, picks the right
 # build for this Mac (Apple Silicon or Intel), checks its SHA-256 against the
 # fingerprint GitHub publishes, installs it into /Applications and opens it.
-# macOS only shows the "could not verify" prompt for files a browser downloaded,
-# so installing this way skips it. Read this script before running it if you like.
+# Read this script before running it if you like.
 set -euo pipefail
 
 REPO="Appx-ae/tidydrop"

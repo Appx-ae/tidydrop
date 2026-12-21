@@ -7,7 +7,7 @@ TidyDrop keeps your `Downloads` folder permanently clean without needing Termina
 ### On macOS
 1. Download [**`TidyDrop.dmg`**](https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop.dmg) for Apple Silicon Macs (M1 and later), or [**`TidyDrop-Intel.dmg`**](https://github.com/Appx-ae/tidydrop/releases/latest/download/TidyDrop-Intel.dmg) for Intel Macs. Not sure? Check Apple menu > About This Mac.
 2. Double-click the `.dmg` and drag **TidyDrop** into **Applications**.
-3. Open TidyDrop from **Applications**. The first time, macOS blocks it because open-source builds are not Apple-notarized yet: click **Done**, open **Apple menu → System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to *"TidyDrop" was blocked*, and confirm. (On macOS 14 and earlier: **right-click TidyDrop → Open → Open**.)
+3. Open TidyDrop from **Applications**. The first time, macOS asks if you want to open an app from the internet: click **Open**. TidyDrop is signed and checked by Apple.
 4. Click **Allow** when macOS asks permission to access your `Downloads` folder.
 5. Look for the TidyDrop icon in your top **menu bar** (no Dock icon clutter).
 

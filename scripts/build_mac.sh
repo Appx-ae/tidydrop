@@ -67,8 +67,47 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 plutil -replace NSHumanReadableCopyright -string "$TD_COPYRIGHT" "$APP/Contents/Info.plist"
 plutil -replace TDOrigin -string "$TD_ORIGIN" "$APP/Contents/Info.plist"
-# Re-sign after editing Info.plist (ad-hoc signature, fine for your own Mac).
-codesign --force --deep --sign - "$APP"
+# Signing. With a Developer ID (APPLE_SIGNING_IDENTITY, in the keychain) the app is signed with the
+# hardened runtime and, when the notarization key is set too (APPLE_API_KEY_PATH, APPLE_API_KEY,
+# APPLE_API_ISSUER), checked by Apple, so macOS opens it with no warning at all. Without them: an
+# ad-hoc signature, fine for your own Mac.
+IDENTITY="${APPLE_SIGNING_IDENTITY:-}"
+NOTARIZE=""
+if [ -n "$IDENTITY" ] && [ -n "${APPLE_API_KEY_PATH:-}" ] && [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
+  NOTARIZE="yes"
+fi
+
+notarize() {  # $1: a .zip or .dmg to send to Apple; waits for the answer
+  local out id
+  out=$(xcrun notarytool submit "$1" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
+        --issuer "$APPLE_API_ISSUER" --wait --timeout 30m 2>&1) || true
+  echo "$out"
+  if ! echo "$out" | grep -q "status: Accepted"; then
+    id=$(echo "$out" | sed -n 's/^ *id: //p' | head -1)
+    if [ -n "$id" ]; then
+      xcrun notarytool log "$id" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" || true
+    fi
+    echo "Apple did not accept $1 (see above)."
+    return 1
+  fi
+}
+
+if [ -n "$IDENTITY" ]; then
+  echo "Signing with: $IDENTITY"
+  codesign --force --deep --options runtime --timestamp \
+    --entitlements scripts/entitlements.mac.plist --sign "$IDENTITY" "$APP"
+  codesign --verify --deep --strict --verbose=2 "$APP"
+  if [ -n "$NOTARIZE" ]; then
+    echo "Sending the app to Apple for notarization..."
+    ZIP="$(mktemp -d)/TidyDrop.zip"
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    notarize "$ZIP"
+    xcrun stapler staple "$APP"   # the approval travels with the app (works offline too)
+    rm -f "$ZIP"
+  fi
+else
+  codesign --force --deep --sign - "$APP"
+fi
 
 # Standard Mac installer: a disk image with the app and an Applications shortcut to drag it onto.
 # Apple Silicon (M1 and later) -> TidyDrop.dmg, Intel Macs -> TidyDrop-Intel.dmg
@@ -77,9 +116,9 @@ STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
 rm -f "$DMG"
 
-# Laid-out window (background with the first-launch steps) when create-dmg is installed
+# Laid-out window (background with the first steps, for an app Apple checked or one it didn't) when create-dmg is installed
 # (`brew install create-dmg`); otherwise a plain disk image with an Applications shortcut.
-python tools/make_dmg_background.py
+python tools/make_dmg_background.py ${NOTARIZE:+--notarized}
 BUILT=""
 if command -v create-dmg >/dev/null 2>&1; then
   tiffutil -cathidpicheck assets/dmg-background.png assets/dmg-background@2x.png -out assets/dmg-background.tiff
@@ -101,6 +140,17 @@ if [ -z "$BUILT" ]; then
   hdiutil create -volname "TidyDrop" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 fi
 rm -rf "$STAGE"
+
+if [ -n "$IDENTITY" ]; then
+  codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+  if [ -n "$NOTARIZE" ]; then
+    echo "Sending the disk image to Apple for notarization..."
+    notarize "$DMG"
+    xcrun stapler staple "$DMG"
+    spctl --assess --type open --context context:primary-signature -vv "$DMG"
+    spctl --assess --type execute -vv "$APP"
+  fi
+fi
 
 if [ -n "$INSTALL" ]; then
   echo "Installing into /Applications..."
