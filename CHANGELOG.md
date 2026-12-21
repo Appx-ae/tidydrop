@@ -2,7 +2,7 @@
 
 All notable changes to TidyDrop are documented in this file.
 
-## [Unreleased]
+## [1.3.1] - 2026-12-21
 
 ### Added
 - **Know about updates**: a notification when a new version is ready, once per version, and a line at
